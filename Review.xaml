@@ -40,7 +40,9 @@
       <Border x:Name="ImpactPanel" CornerRadius="6" Background="#F1F5FB" Padding="12,10" Margin="0,4,0,12">
         <TextBlock x:Name="Impact" Text="请选择一种处理方式。取消不会改动文件。" FontSize="13" TextWrapping="Wrap" Foreground="#3A506F"/>
       </Border>
-      <CheckBox x:Name="Consent" Content="我确认只处理上方列出的文件" VerticalContentAlignment="Center" IsEnabled="False"/>
+      <CheckBox x:Name="Consent" VerticalContentAlignment="Center" IsEnabled="False">
+        <TextBlock Text="我已核对所选文件并做好必要备份，自愿承担删除产生的后果。" TextWrapping="Wrap" FontWeight="SemiBold"/>
+      </CheckBox>
       <StackPanel Orientation="Horizontal" x:Name="PermanentPanel" Visibility="Collapsed" Margin="0,12,0,0">
         <TextBlock Text="请输入“永久删除”确认" Foreground="#A62336" Margin="0,0,12,0"/>
         <TextBox x:Name="Typed" Width="144" Height="33" VerticalContentAlignment="Center" Padding="7,1" AutomationProperties.Name="输入永久删除确认"/>

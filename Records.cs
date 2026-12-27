@@ -24,7 +24,11 @@ namespace CodexTemp
         internal static void WriteNew(string path, object data)
         {
             Places.MakeStore(Path.GetDirectoryName(path));
-            if (File.Exists(path)) throw new IOException("这轮已登记，禁止覆盖原记录。");
+            CreateNew(path,data);
+        }
+        internal static void CreateNew(string path, object data)
+        {
+            if (File.Exists(path)) throw new IOException("已有记录，禁止覆盖。");
             string part = path + "." + Guid.NewGuid().ToString("N") + ".part";
             byte[] body = Utf8.GetBytes(Encode(data));
             if (body.Length > 67108864) throw new InvalidDataException("记录过大，请分开管理文件。");
@@ -319,6 +323,7 @@ namespace CodexTemp
                 TurnId=slot.Id,Number=slot.Number,Started=slot.Started,Completed=slot.Completed,
                 Recorded=DateTimeOffset.Now.ToString("o"),Files=files};
             if(String.IsNullOrWhiteSpace(record.Title)) throw new InvalidDataException("索引里还没有当前对话名称，请用 --title 指定实际标题。");
+            Storage.RequireCurrent();
             return Alpha.Register(session,record);
         }
     }

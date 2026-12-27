@@ -184,6 +184,7 @@ namespace CodexTemp
         }
         internal static Summary Apply(Request request,CancellationToken stop,Action<int,int> report)
         {
+            Storage.RequireCurrent();
             using(var log=new Audit(request))
             {
                 var drives=request.Items.Select(e=>Path.GetPathRoot(e.FilePath)).Distinct(Places.Compare)

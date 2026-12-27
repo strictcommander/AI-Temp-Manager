@@ -30,19 +30,27 @@ namespace CodexTemp
     internal static class Places
     {
         internal static readonly string User = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        internal static readonly string Home = Path.Combine(User, "Documents", "Codex");
-        internal static readonly string Store = Path.Combine(Home, "临时文件记录");
-        internal static readonly string Records = Path.Combine(Store, "记录");
-        internal static readonly string Staging = Path.Combine(Store, "暂存");
-        internal static readonly string Logs = Path.Combine(Store, "删除历史");
-        internal static readonly string Codex = Path.Combine(User, ".codex");
         internal static readonly StringComparer Compare = StringComparer.OrdinalIgnoreCase;
-        internal static readonly string[] ProtectedRoots = {
-            Store, Codex, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        internal static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Codex");
+        internal static readonly string LegacyStore = Path.Combine(User, "Documents", "Codex", "临时文件记录");
+        internal static readonly string Codex = Clean((Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(User, ".codex")).TrimEnd('\\'));
+        internal static readonly string Settings = Path.Combine(Clean((Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "").TrimEnd('\\')), "CodexTempManager");
+        internal static string Store {get;private set;}
+        internal static string Records {get{return Path.Combine(Store,"记录");}}
+        internal static string Staging {get{return Path.Combine(Store,"暂存");}}
+        internal static string Logs {get{return Path.Combine(Store,"删除历史");}}
+        internal static readonly string[] SystemRoots = {
+            Settings, Codex, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
         };
+        internal static string[] ProtectedRoots = SystemRoots.Concat(new[]{LegacyStore}).ToArray();
+        internal static void SelectStore(string path,IEnumerable<string> previous)
+        {
+            Store=path;
+            ProtectedRoots=SystemRoots.Concat(new[]{LegacyStore,path}).Concat(previous).Distinct(Compare).ToArray();
+        }
         static readonly HashSet<string> PrivateFolders = new HashSet<string>(new[] {
             ".git",".svn",".hg",".codex",".ssh",".gnupg",".aws",".azure",".kube","$Recycle.Bin",
             "System Volume Information","Windows","Program Files","Program Files (x86)","ProgramData",
@@ -59,7 +67,7 @@ namespace CodexTemp
         }, Compare);
         internal static bool Under(string path, string root)
         {
-            if (String.IsNullOrEmpty(root)) return false;
+            if (String.IsNullOrEmpty(root) || String.IsNullOrEmpty(path)) return false;
             string r = root.TrimEnd('\\');
             return Compare.Equals(path,r) || path.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase);
         }
@@ -88,6 +96,10 @@ namespace CodexTemp
             if (ProtectedRoots.Any(root => Under(path, root)) || Compare.Equals(path, User) || Compare.Equals(path, Home) ||
                 Compare.Equals(path, System.Reflection.Assembly.GetExecutingAssembly().Location))
                 return "受保护的位置";
+            return PathPolicy(path,folder);
+        }
+        internal static string PathPolicy(string path,bool folder)
+        {
             string[] pieces = path.Substring(3).Split('\\');
             if (pieces.Take(folder ? pieces.Length : pieces.Length - 1).Any(PrivateFolders.Contains))
                 return "受保护的目录";
@@ -101,6 +113,11 @@ namespace CodexTemp
                 PrivateExtensions.Contains(Path.GetExtension(name)) || name.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)) return "受保护的文件";
             return null;
+        }
+        internal static string[] FixedRoots()
+        {
+            return DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed && d.IsReady)
+                .Select(d=>d.Name).ToArray();
         }
         internal static void FixedDisk(string path)
         {
@@ -125,12 +142,19 @@ namespace CodexTemp
         {
             folder = Clean(folder);
             if (!Under(folder,Store)) throw new InvalidDataException("记录必须保存在固定目录。");
+            CheckFolders(Store);
+            CreateChecked(folder);
+        }
+        internal static void CreateChecked(string folder)
+        {
+            folder=Clean(folder);
+            FixedDisk(folder);
             string current = folder.Substring(0,3);
             foreach (string part in folder.Substring(3).Split('\\'))
             {
                 current = Path.Combine(current,part);
-                Directory.CreateDirectory(current);
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                if(!Directory.Exists(current)) Directory.CreateDirectory(current);
+                if ((File.GetAttributes(current) & (FileAttributes.ReparsePoint|FileAttributes.Directory)) != FileAttributes.Directory)
                     throw new InvalidDataException("记录目录经过链接。");
             }
             CheckFolders(folder);

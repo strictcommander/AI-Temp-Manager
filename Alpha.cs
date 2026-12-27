@@ -11,7 +11,11 @@ using System.Threading;
 
 namespace CodexTemp
 {
-    public sealed class Activation { public string Start {get;set;} }
+    public sealed class Activation
+    {
+        public string Start {get;set;}
+        public Dictionary<string,long> Lengths {get;set;}
+    }
 
     internal static class Alpha
     {
@@ -162,9 +166,10 @@ namespace CodexTemp
             var result=new List<Observed>();
             string activation=Path.Combine(Places.Store,"启用.json");
             if(!File.Exists(activation))throw new InvalidDataException("缺少规范启用时间，请检查记录目录。");
-            DateTimeOffset since=DateTimeOffset.Parse(Json.Read<Activation>(activation).Start,CultureInfo.InvariantCulture);
+            var active=Json.Read<Activation>(activation);
+            DateTimeOffset since=DateTimeOffset.Parse(active.Start,CultureInfo.InvariantCulture);
             string initial=Path.Combine(Places.Store,"启用时会话长度.json");
-            var baseline=File.Exists(initial) ? Json.Read<Dictionary<string,long>>(initial) : new Dictionary<string,long>();
+            var baseline=active.Lengths ?? (File.Exists(initial) ? Json.Read<Dictionary<string,long>>(initial) : new Dictionary<string,long>());
             var staging=new HashSet<string>(Places.Compare);
             if(Directory.Exists(Places.Staging))
             {

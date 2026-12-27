@@ -45,7 +45,13 @@
     <DockPanel Grid.Row="0" x:Name="Header" LastChildFill="True" Margin="0,0,0,17">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock x:Name="Updated" Text="" Style="{StaticResource Hint}" Margin="0,0,14,0"/>
-        <Button x:Name="Folder" ToolTip="打开固定的临时文件记录目录" Margin="0,0,10,0" Padding="13,7">
+        <Button x:Name="Configure" ToolTip="设置记录目录，复制规范Alpha" Margin="0,0,10,0" Padding="13,7">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Glyph}" Data="M2 5 H5 M10 5 H20 M2 15 H12 M17 15 H20 M5 5 A2.5 2.5 0 1 0 10 5 A2.5 2.5 0 1 0 5 5 M12 15 A2.5 2.5 0 1 0 17 15 A2.5 2.5 0 1 0 12 15"/>
+            <TextBlock Text="设置" Margin="8,0,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="Folder" ToolTip="打开当前的临时文件记录目录" Margin="0,0,10,0" Padding="13,7">
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource Glyph}" Data="M2 6 V3 Q2 2 3 2 H8 L11 5 H19 Q20 5 20 6 V16 Q20 18 18 18 H4 Q2 18 2 16 Z M2 8 H20"/>
             <TextBlock Text="记录目录" Margin="8,0,0,0"/>
@@ -88,14 +94,14 @@
             <StackPanel Orientation="Horizontal">
               <Path Width="18" Height="16" Stretch="Uniform" Stroke="#285BCD" StrokeThickness="1.6" StrokeLineJoin="Round"
                     Data="M2 12 L5 4 H19 L22 12 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 12 H22 M6 16 H8 M11 16 H12"/>
-              <TextBlock Text="C 盘" FontWeight="SemiBold" Margin="8,0,0,0"/>
+              <TextBlock x:Name="CLabel" FontWeight="SemiBold" Margin="8,0,0,0"/>
             </StackPanel>
           </DockPanel>
           <TextBlock x:Name="CSize" Grid.Row="1" Style="{StaticResource Number}" Text="—" Margin="0,3,0,3"/>
           <TextBlock x:Name="CFree" Grid.Row="2" Style="{StaticResource Hint}"/>
         </Grid>
       </Border>
-      <Border Grid.Column="4" Style="{StaticResource Card}" Padding="20,13">
+      <Border Grid.Column="4" x:Name="SecondaryDisk" Style="{StaticResource Card}" Padding="20,13">
         <Grid>
           <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
           <DockPanel>
@@ -103,7 +109,11 @@
             <StackPanel Orientation="Horizontal">
               <Path Width="18" Height="16" Stretch="Uniform" Stroke="#087763" StrokeThickness="1.6" StrokeLineJoin="Round"
                     Data="M2 12 L5 4 H19 L22 12 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 12 H22 M6 16 H8 M11 16 H12"/>
-              <TextBlock Text="D 盘" FontWeight="SemiBold" Margin="8,0,0,0"/>
+              <TextBlock x:Name="DLabel" FontWeight="SemiBold" Margin="8,0,0,0"/>
+              <Button x:Name="ChooseDisk" Visibility="Collapsed" Style="{StaticResource Plain}" MinHeight="20"
+                      Padding="5,2" Margin="3,0,0,0" ToolTip="切换磁盘，查看各盘占用" AutomationProperties.Name="切换磁盘">
+                <Path Style="{StaticResource Glyph}" Width="11" Height="7" Data="M1 2 L6 7 L11 2"/>
+              </Button>
             </StackPanel>
           </DockPanel>
           <TextBlock x:Name="DSize" Grid.Row="1" Style="{StaticResource Number}" Text="—" Margin="0,3,0,3"/>
@@ -133,6 +143,9 @@
         </Border>
         <Grid x:Name="Tools" Grid.Row="1" Margin="18,11,15,11">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock x:Name="LegacyNotice" Grid.ColumnSpan="2" Grid.Row="1" Visibility="Collapsed" Margin="0,7,0,0"
+            Text="设置规范alpha之前的对话不保证找到全部临时文件。请逐项核实文件的来源和用途。" Foreground="#925215" FontSize="13"/>
           <Border CornerRadius="7" BorderThickness="1" BorderBrush="#C8D4E6" Width="375" Height="35" HorizontalAlignment="Left">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions>

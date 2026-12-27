@@ -101,7 +101,7 @@ namespace CodexTemp
         internal static Catalog Load(Page mode, string[] extras, CancellationToken stop,Action<string> progress)
         {
             var data=new Catalog();
-            Places.CheckFolders(Places.Store);
+            Storage.RequireCurrent();
             var checkedTurns=Alpha.Inspect(data,mode,stop,progress);
             if (mode==Page.History) { Audit.Read(data,stop); return data; }
             var names=new Names(data.Warnings);
@@ -302,9 +302,10 @@ namespace CodexTemp
                     if(Directory.Exists(dir)) Scan(dir,project,dir,"未匹配对话 · "+part,DateTimeOffset.MinValue,"项目临时目录，来源待核实");
                 }
             }
-            foreach(string dedicated in new[]{@"C:\CodexTemp",@"C:\Codex临时文件",@"D:\CodexTemp",@"D:\Codex临时文件"})
+            var disks=Places.FixedRoots();
+            foreach(string dedicated in disks.SelectMany(d=>new[]{Path.Combine(d,"CodexTemp"),Path.Combine(d,"Codex临时文件")}))
                 if(Directory.Exists(dedicated))Scan(dedicated,"独立临时目录",dedicated,"未匹配对话 · "+dedicated,DateTimeOffset.MinValue,"独立临时目录，来源待核实");
-            foreach(string temp in new[]{Path.GetTempPath().TrimEnd('\\'),@"C:\Temp",@"D:\Temp"}.Distinct(Places.Compare))
+            foreach(string temp in disks.Select(d=>Path.Combine(d,"Temp")).Concat(new[]{Path.GetTempPath().TrimEnd('\\')}).Distinct(Places.Compare))
             {
                 foreach(string dir in ListDirs(temp))
                 {

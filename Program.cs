@@ -11,7 +11,7 @@ using System.Windows.Markup;
 [assembly:AssemblyTitle("Codex 临时文件管理器")]
 [assembly:AssemblyProduct("Codex 临时文件管理器")]
 [assembly:AssemblyDescription("按项目、对话与完整轮次管理已登记的临时文件")]
-[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
 [assembly:ComVisible(false)]
 namespace CodexTemp
 {
@@ -22,15 +22,22 @@ namespace CodexTemp
         {
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
             AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);
-            if(args.Length!=0)
+            // 下载助手只能预填用户指定的目录，必须由使用者点击保存。
+            bool setupRequested=args.Length==3 && args[0]=="setup" && args[1]=="--folder" && !String.IsNullOrWhiteSpace(args[2]);
+            if(args.Length!=0 && !setupRequested)
             {
                 try
                 {
-                    if(args.Length==3 && args[0]=="settle")return Alpha.Follow(args[1],args[2]);
+                    if(args.Length==3 && args[0]=="settle")
+                    {
+                        if(!Storage.Open(true))return 2;
+                        return Alpha.Follow(args[1],args[2]);
+                    }
                     // Windows 图形程序没有默认控制台，向 PowerShell 的管道明确写入 UTF-8。
                     Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});
                     Console.SetError(new StreamWriter(Console.OpenStandardError(),new UTF8Encoding(false)){AutoFlush=true});
                     if(args[0]!="record")throw new ArgumentException("命令行仅支持登记，删除需要打开界面并手动确认。");
+                    if(!Storage.Open())throw new InvalidOperationException("请先双击打开管理器，自行选择并保存记录目录。");
                     Console.WriteLine(Recorder.Run(args));return 0;
                 }
                 catch(Exception ex)
@@ -40,9 +47,23 @@ namespace CodexTemp
             }
             try
             {
-                var app=new Application();
+                var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
                 app.Resources=Ui.Load<ResourceDictionary>("Theme.xaml");
+                string problem=null;
+                try{Storage.Open();}
+                catch(Exception ex)
+                {
+                    if(!Catalog.ReadProblem(ex))throw;
+                    problem="无法打开原目录。"+ex.GetBaseException().Message;
+                }
+                if(Places.Store==null || setupRequested)
+                {
+                    var setup=new Setup(null,problem,setupRequested?args[2]:null);
+                    if(setup.Window.ShowDialog()!=true){app.Shutdown();return 0;}
+                }
                 var desktop=new Desktop();
+                app.MainWindow=desktop.Window;
+                app.ShutdownMode=ShutdownMode.OnMainWindowClose;
                 app.Run(desktop.Window);
                 GC.KeepAlive(desktop);
                 return 0;

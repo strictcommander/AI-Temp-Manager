@@ -64,7 +64,8 @@ namespace CodexTemp
             panel.Background=new SolidColorBrush(hard?Color.FromRgb(255,237,239):Color.FromRgb(238,244,255));
             var info=Find<TextBlock>("Impact");
             info.Foreground=new SolidColorBrush(hard?Color.FromRgb(154,29,47):Color.FromRgb(42,72,132));
-            info.Text=hard?"永久删除后无法从回收站恢复，预计释放 "+allocation+"。":"移入回收站后仍占用磁盘空间。无法回收的文件会报错。";
+            info.Text=(hard?"永久删除后无法从回收站恢复，预计释放 "+allocation+"。":"移入回收站后仍占用磁盘空间。无法回收的文件会报错。")+
+                "\n在法律允许的范围内，作者不承担误删、数据丢失或无法恢复等损失。";
             Find<StackPanel>("PermanentPanel").Visibility=hard?Visibility.Visible:Visibility.Collapsed;
             confirm.Content=hard?"确认永久删除":"确认移入回收站";
             confirm.Style=(Style)Window.FindResource(hard?"Danger":"MainButton");

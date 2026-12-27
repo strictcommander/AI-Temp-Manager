@@ -27,7 +27,7 @@ namespace CodexTemp
         internal Page Mode {get;private set;}
         internal bool Busy {get;private set;}
         bool deleting,sorted,closed;
-        string lastQuery="";
+        string lastQuery="",preferredDisk;
         CancellationTokenSource cancel;
         T Get<T>(string id) where T:FrameworkElement {return (T)Window.FindName(id);}
         Button Btn(string id){return Get<Button>(id);}
@@ -50,6 +50,21 @@ namespace CodexTemp
                 closed=true;debounce.Stop();if(cancel!=null)cancel.Cancel();
             };
             Btn("Refresh").Click+=async delegate{await Reload();};
+            Btn("ChooseDisk").Click+=delegate
+            {
+                var menu=Btn("ChooseDisk").ContextMenu;
+                if(menu!=null)menu.IsOpen=true;
+            };
+            Btn("Configure").Click+=async delegate
+            {
+                if(Busy)return;
+                string old=Places.Store;
+                new Setup(Window,null).Window.ShowDialog();
+                if(Places.Compare.Equals(old,Places.Store))return;
+                extras.Clear();search.Clear();Model=null;
+                if(Mode!=Page.Current)Get<RadioButton>("CurrentTab").IsChecked=true;
+                else await Reload();
+            };
             Btn("Folder").Click+=delegate{OpenFolder(Places.Store);};
             Btn("AddFolder").Click+=delegate{AddScope();};
             Btn("Guide").Click+=delegate
@@ -58,7 +73,8 @@ namespace CodexTemp
                  "历史排查\n检查旧对话 work、已知项目下的 work、tmp、temp、CodexTemp、Codex临时文件及本机临时位置中的 codex-* 目录。可指定其他临时子目录，本次关闭后不保留。它们都需要你核实来源。\n\n"+
                  "勾选与清理\n点箭头展开，勾选上级会选中可操作的子项。搜索只作用于匹配项，改变搜索条件、切换页面或刷新都会清空选择。\n\n"+
                  "点选文件可看完整路径。删除前会核对文件身份、时间、大小和占用情况，跳过有变化或无法确认的文件。移入回收站不会立即释放空间。\n\n"+
-                 "固定记录目录\n"+Places.Store);
+                 "规范Alpha\n打开“设置”选择记录目录，复制规则到界面显示的全局规则文件中。登记不授权删除。确认删除前务必备份，所选文件与操作后果由使用者自行负责。\n\n"+
+                 "当前记录目录\n"+Places.Store);
             };
             Btn("Warnings").Click+=delegate{if(Data!=null)Note("需要核实的记录",String.Join("\n\n",Data.Warnings));};
             Btn("Copy").Click+=delegate
@@ -122,7 +138,7 @@ namespace CodexTemp
             Get<Grid>("Metrics").Margin=new Thickness(0,0,0,compact?9:16);
             Get<DockPanel>("ActionBar").Margin=new Thickness(0,compact?8:14,0,0);
             Get<Grid>("Tools").Margin=new Thickness(18,compact?6:11,15,compact?6:11);
-            Show("Updated",w>=900);Show("Metrics",h>=525);
+            Show("Updated",w>=980);Show("Metrics",h>=525);
         }
         static bool HasButton(DependencyObject element)
         {
@@ -201,7 +217,7 @@ namespace CodexTemp
         {
             Busy=active;Show("Loading",active);Show("Empty",false);
             Get<StackPanel>("Tabs").IsEnabled=Get<Grid>("Tools").IsEnabled=rows.IsEnabled=!active;
-            Btn("Refresh").IsEnabled=Btn("AddFolder").IsEnabled=Btn("Warnings").IsEnabled=!active;
+            Btn("Configure").IsEnabled=Btn("Refresh").IsEnabled=Btn("AddFolder").IsEnabled=Btn("Warnings").IsEnabled=!active;
             if(active)
             {
                 cancel=new CancellationTokenSource();debounce.Stop();Set("ProgressText",label);
@@ -219,6 +235,7 @@ namespace CodexTemp
             if(prior!=null)prior.Clear();
             Model=null;Data=null;rows.ItemsSource=null;
             Show("AddFolder",active==Page.Legacy);Show("Actions",active!=Page.History);
+            Show("LegacyNotice",active==Page.Legacy);
             Show("Warnings",false);Show("Copy",false);Show("Locate",false);
             Set("TreeCaption",active==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件");
             Set("ActionLabel",active==Page.Legacy?"核对所选":"删除所选");
@@ -259,6 +276,7 @@ namespace CodexTemp
             bool legacy=Mode==Page.Legacy,log=Mode==Page.History;
             Set("SumTitle",legacy?"历史文件占用 · 待核实":log?"已处理文件原占用":"已登记可清理");
             Set("SumSize","—");Set("SumNote","正在读取");
+            Btn("ChooseDisk").ContextMenu=null;Show("ChooseDisk",false);
             foreach(string d in new[]{"C","D"})
             {
                 Set(d+"Tag",legacy?"待核实":log?"已处理原占用":"可清理");
@@ -277,16 +295,43 @@ namespace CodexTemp
             if(Mode==Page.Legacy)text+="   ·   "+Data.ScannedRoots+" 个排查目录";
             if(log)text+="   ·   "+Data.Groups.Count+" 次操作";
             Set("SumNote",text);
-            foreach(string d in new[]{"C","D"})
+            var system=Path.GetPathRoot(Environment.SystemDirectory).Substring(0,2);
+            var other=Places.FixedRoots().Select(r=>r.Substring(0,2)).Concat(scope.Select(f=>f.Drive))
+                .Where(d=>!Places.Compare.Equals(d,system)).Distinct(Places.Compare).OrderBy(d=>d).ToArray();
+            var columns=Get<Grid>("Metrics").ColumnDefinitions;
+            Show("SecondaryDisk",other.Length!=0);
+            columns[3].Width=new GridLength(other.Length==0 ? 0 : 14);
+            columns[4].Width=new GridLength(other.Length==0 ? 0 : 1,GridUnitType.Star);
+            var totals=scope.GroupBy(f=>f.Drive,Places.Compare).ToDictionary(g=>g.Key,g=>g.Sum(f=>f.Allocated),Places.Compare);
+            Func<string,string> amount=d=>unknown?"—":SizeText.Format(totals.ContainsKey(d)?totals[d]:0);
+            DiskCard("C",system,amount(system));
+            if(other.Length==0)return;
+            string current=other.Contains(preferredDisk,Places.Compare)?preferredDisk:
+                other.FirstOrDefault(d=>totals.ContainsKey(d)) ?? other[0];
+            DiskCard("D",current,amount(current));
+            if(other.Length==1)return;
+            var picker=Btn("ChooseDisk");
+            var menu=new ContextMenu{PlacementTarget=picker,Placement=PlacementMode.Bottom};
+            foreach(string d in other)
             {
-                Set(d+"Size",unknown?"—":SizeText.Format(scope.Where(f=>f.Drive==d+":").Sum(f=>f.Allocated)));
-                try
-                {
-                    var disk=new DriveInfo(d+":\\");
-                    if(disk.IsReady)Set(d+"Free","剩余 "+SizeText.Format(disk.AvailableFreeSpace)+"   /   "+SizeText.Format(disk.TotalSize));
-                    else {Set(d+"Size","—");Set(d+"Free","磁盘不可用");}
-                }
-                catch(IOException){Set(d+"Size","—");Set(d+"Free","无法读取磁盘容量");}
+                var item=new MenuItem{Header=d[0]+" 盘     "+amount(d)};
+                item.Click+=delegate{preferredDisk=d;DiskCard("D",d,amount(d));};
+                menu.Items.Add(item);
+            }
+            picker.ContextMenu=menu;Show("ChooseDisk",true);
+        }
+        void DiskCard(string slot,string name,string amount)
+        {
+            Set(slot+"Label",name[0]+" 盘");Set(slot+"Size",amount);
+            try
+            {
+                var disk=new DriveInfo(name+"\\");
+                Set(slot+"Free",disk.IsReady?"剩余 "+SizeText.Format(disk.AvailableFreeSpace)+"   /   "+SizeText.Format(disk.TotalSize):"磁盘不可用");
+            }
+            catch(Exception ex)
+            {
+                if(!Catalog.FileProblem(ex))throw;
+                Set(slot+"Free","无法读取磁盘容量");
             }
         }
         void Rebuild(bool keep)
@@ -306,7 +351,7 @@ namespace CodexTemp
             {
                 Set("EmptyTitle",query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
                 Set("EmptyNote",query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
-                    (Data.Warnings.Count>0?"有待核实的记录，点击右上方的“查看提示”了解详情。":"新的临时文件登记后，点击刷新即可查看。"):
+                    (Data.Warnings.Count>0?"点击“查看提示”了解详情。登记新文件后，点刷新即可查看。":"新的临时文件登记后，点击刷新即可查看。"):
                     Mode==Page.Legacy?"可以在右上方指定其他临时目录。":"确认处理文件后，这里会显示逐项结果。");
             }
         }
@@ -330,7 +375,7 @@ namespace CodexTemp
                 {
                     Set("Detail","历史文件需逐项核实。目录名称不能证明文件可以删除。");
                     Set("SubDetail","已排除 "+Data.HiddenRegistered+" 个登记项、"+Data.SkippedDirectories+" 个保护目录和 "+Data.SkippedLinks+" 个链接。"+
-                        (extras.Count>0?"已指定 "+extras.Count+" 个附加目录。":"可指定 C、D 盘上的其他临时子目录。"));
+                        (extras.Count>0?"已指定 "+extras.Count+" 个附加目录。":"可指定本机其他磁盘上的临时子目录。"));
                 }
                 else if(Mode==Page.History)
                 {

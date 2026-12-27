@@ -5,5 +5,7 @@
 !*.xaml
 !*.manifest
 !build.ps1
+!Download.ps1
+!AGENTS.md
 !README.md
 !*.csproj
