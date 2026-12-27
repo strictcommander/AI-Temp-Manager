@@ -11,7 +11,7 @@ using System.Windows.Markup;
 [assembly:AssemblyTitle("Codex 临时文件管理器")]
 [assembly:AssemblyProduct("Codex 临时文件管理器")]
 [assembly:AssemblyDescription("按项目、对话与完整轮次管理已登记的临时文件")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
 [assembly:ComVisible(false)]
 namespace CodexTemp
 {

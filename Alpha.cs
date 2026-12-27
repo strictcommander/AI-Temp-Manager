@@ -219,6 +219,7 @@ namespace CodexTemp
                                     {
                                         if(!data.Known.Add(f.Path))continue;
                                         var row=Entry.Check(f.Path,f.Purpose,f.Identity,true);
+                                        if(row.Status=="已不存在")continue;
                                         if(!ended){row.CanSelect=false;row.Status="尚未完成";}
                                         group.Add(row);
                                     }

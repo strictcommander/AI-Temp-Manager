@@ -106,13 +106,31 @@ namespace CodexTemp
             if (mode==Page.History) { Audit.Read(data,stop); return data; }
             var names=new Names(data.Warnings);
             data.ReadRecords(names,mode,stop,progress,checkedTurns);
-            if(mode==Page.Current)Alpha.Missing(data,names,checkedTurns);
+            if(mode==Page.Current)
+            {
+                // 先用全量记录核对轮次，再生成列表。隐藏的空轮次仍算作已登记。
+                Alpha.Missing(data,names,checkedTurns);
+                data.ShowPending();
+            }
             if (mode==Page.Legacy)
             {
                 var scanner=new LegacyScan(data,names,stop,progress);
                 scanner.Visit(extras);
             }
             return data;
+        }
+        internal void ShowPending()
+        {
+            foreach(var group in Groups)
+            {
+                if(group.Unknown)
+                    Warnings.Add("未核实   "+group.Project+"  ›  "+group.Title+"  ›  "+group.Label+"\n"+group.Detail);
+                foreach(var f in group.Files)
+                    if(!f.CanSelect && f.Status!="已不存在")
+                        Warnings.Add(f.Status+"   "+f.Context+"\n"+f.PathName+"\n"+f.Note);
+                group.Files.RemoveAll(f=>!f.CanSelect);
+            }
+            Groups.RemoveAll(g=>g.Files.Count==0);
         }
         void ReadRecords(Names names,Page mode,CancellationToken stop,Action<string> progress,List<Alpha.Observed> observed)
         {
@@ -153,10 +171,13 @@ namespace CodexTemp
                 }
             }
             RecordCount=records.Count;
+            var completed=new Dictionary<string,LogLine>(Places.Compare);
+            if(mode==Page.Current)Audit.Read(this,stop,completed);
             int count=0;
             foreach(Record r in records.OrderByDescending(a=>DateTimeOffset.Parse(a.Recorded,CultureInfo.InvariantCulture)))
             {
                 var time=DateTimeOffset.Parse(r.Started,CultureInfo.InvariantCulture).ToLocalTime();
+                var recorded=DateTimeOffset.Parse(r.Recorded,CultureInfo.InvariantCulture);
                 var group=new Group {Project=r.Project,ThreadKey=r.ThreadId,Title=names.Title(r.ThreadId,r.Title),
                     TurnKey=r.TurnId,Number=r.Number,Time=time,Label="第 "+r.Number+" 轮    "+time.ToString("yyyy-MM-dd  HH:mm"), Detail=r.Workspace,Location=r.Workspace};
                 foreach(var f in r.Files)
@@ -166,10 +187,12 @@ namespace CodexTemp
                     if(!Known.Add(f.Path) || !Ids.Add(f.Identity.Id))
                     {
                         DuplicateCount++;
-                        group.Add(new Entry {PathName=f.Path,Purpose=f.Purpose,Status="重复记录",Note="较新记录已收录本文件，不重复计入。"});
                         continue;
                     }
-                    if (mode==Page.Current) group.Add(Entry.Check(f.Path,f.Purpose,f.Identity,false));
+                    if(mode!=Page.Current)continue;
+                    LogLine done;
+                    if(completed.TryGetValue(f.Path,out done) && Audit.Handled(f,recorded,done))continue;
+                    group.Add(Entry.Check(f.Path,f.Purpose,f.Identity,false));
                 }
                 if(mode==Page.Current) Groups.Add(group);
             }
@@ -344,6 +367,7 @@ namespace CodexTemp
                         for(int i=0;i<checkedRows.Length;i++)
                         {
                             var row=checkedRows[i];
+                            if(row.Status=="已不存在")continue;
                             if(row.Stamp!=null && (output.Ids.Contains(row.Stamp.Id) || !idSeen.Add(row.Stamp.Id)))
                             {output.HiddenRegistered++; continue;}
                             if(row.Stamp==null) row.Bytes=listed[i].Length;

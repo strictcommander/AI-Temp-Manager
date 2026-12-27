@@ -54,13 +54,13 @@ namespace CodexTemp
             Btn("AddFolder").Click+=delegate{AddScope();};
             Btn("Guide").Click+=delegate
             {
-                Note("使用说明","日常清理\n按项目、对话和已完成的轮次展示文件。0 表示确认没有文件，未核实表示没有可靠清单。按 F5 重新读盘。\n\n"+
+                Note("使用说明","日常清理\n只显示仍可清理的文件，保留原轮次编号。已处理的文件和空分组自动隐藏。未核实的轮次和暂时无法处理的文件可在“查看提示”中查看。按 F5 刷新。\n\n"+
                  "历史排查\n检查旧对话 work、已知项目下的 work、tmp、temp、CodexTemp、Codex临时文件及本机临时位置中的 codex-* 目录。可指定其他临时子目录，本次关闭后不保留。它们都需要你核实来源。\n\n"+
                  "勾选与清理\n点箭头展开，勾选上级会选中可操作的子项。搜索只作用于匹配项，改变搜索条件、切换页面或刷新都会清空选择。\n\n"+
                  "点选文件可看完整路径。删除前会核对文件身份、时间、大小和占用情况，跳过有变化或无法确认的文件。移入回收站不会立即释放空间。\n\n"+
                  "固定记录目录\n"+Places.Store);
             };
-            Btn("Warnings").Click+=delegate{if(Data!=null)Note("读取提示",String.Join("\n\n",Data.Warnings));};
+            Btn("Warnings").Click+=delegate{if(Data!=null)Note("需要核实的记录",String.Join("\n\n",Data.Warnings));};
             Btn("Copy").Click+=delegate
             {
                 var r=rows.SelectedItem as Row;
@@ -239,7 +239,7 @@ namespace CodexTemp
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
                 Set("Updated","上次刷新  "+DateTime.Now.ToString("HH:mm:ss"));
-                Show("Warnings",Data.Warnings.Count!=0);Btn("Warnings").Content="读取提示 ("+Data.Warnings.Count+")";
+                Show("Warnings",Data.Warnings.Count!=0);Btn("Warnings").Content="查看提示 ("+Data.Warnings.Count+")";
             }
             catch(OperationCanceledException){Data=null;empty="已停止排查";extra="单击刷新可重新排查。";}
             catch(Exception ex){Data=null;empty="读取失败";extra=ex.GetBaseException().Message;}
@@ -273,7 +273,7 @@ namespace CodexTemp
             bool unknown=Mode==Page.Current && Data.RecordCount==0 && Data.MissingCount>0;
             Set("SumSize",unknown ? "未核实" : SizeText.Format(total));
             string text=unknown?"缺少清单":scope.Length.ToString("N0")+" 个文件";
-            if(Mode==Page.Current)text+="   ·   已登记 "+Data.RecordCount+" 轮"+(Data.MissingCount>0?"   ·   未核实 "+Data.MissingCount+" 轮":"");
+            if(Mode==Page.Current)text+="   ·   待清理 "+Data.Groups.Count+" 轮";
             if(Mode==Page.Legacy)text+="   ·   "+Data.ScannedRoots+" 个排查目录";
             if(log)text+="   ·   "+Data.Groups.Count+" 次操作";
             Set("SumNote",text);
@@ -304,8 +304,9 @@ namespace CodexTemp
             Show("Empty",empty);
             if(empty)
             {
-                Set("EmptyTitle",query!=""?"没有匹配项":Mode==Page.Current?"还没有正式记录":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
-                Set("EmptyNote",query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?"完成登记后，点击右上角的刷新。":
+                Set("EmptyTitle",query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
+                Set("EmptyNote",query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
+                    (Data.Warnings.Count>0?"有待核实的记录，点击右上方的“查看提示”了解详情。":"新的临时文件登记后，点击刷新即可查看。"):
                     Mode==Page.Legacy?"可以在右上方指定其他临时目录。":"确认处理文件后，这里会显示逐项结果。");
             }
         }

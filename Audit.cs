@@ -14,6 +14,7 @@ namespace CodexTemp
         public string Mode { get;set; }
         public int Total { get;set; }
         public string FileName { get;set; }
+        public string FileId { get;set; }
         public string Origin { get;set; }
         public string Reason { get;set; }
         public string Status { get;set; }
@@ -42,7 +43,7 @@ namespace CodexTemp
         }
         public void Result(Choice entry,string error)
         {
-            Write(new LogLine {Event="file",FileName=entry.FilePath,Origin=entry.Origin,
+            Write(new LogLine {Event="file",FileName=entry.FilePath,FileId=entry.Stamp.Id,Origin=entry.Origin,
                 Reason=error??entry.Purpose,Status=error==null?"成功":"失败",
                 Bytes=entry.Stamp.Bytes,Allocated=entry.Stamp.Allocated});
         }
@@ -57,7 +58,16 @@ namespace CodexTemp
             if(changes==null) return "";
             return String.Join("   ",changes.Select(x=>x.Key.TrimEnd('\\')+" "+(x.Value>=0?"+":"−")+SizeText.Format(Math.Abs(x.Value))));
         }
-        internal static void Read(Catalog catalog,CancellationToken stop)
+        // 同一路径可以再次产生新文件。只有本次登记之后的成功操作才算处理完成。
+        internal static bool Handled(RecordedFile file,DateTimeOffset recorded,LogLine item)
+        {
+            DateTimeOffset when;
+            return item!=null && item.Status=="成功" && Places.Compare.Equals(file.Path,item.FileName) &&
+                DateTimeOffset.TryParse(item.When,CultureInfo.InvariantCulture,DateTimeStyles.None,out when) &&
+                when>=recorded && file.Identity.Bytes==item.Bytes && file.Identity.Allocated==item.Allocated &&
+                (String.IsNullOrEmpty(item.FileId) || Places.Compare.Equals(file.Identity.Id,item.FileId));
+        }
+        internal static void Read(Catalog catalog,CancellationToken stop,Dictionary<string,LogLine> completed=null)
         {
             if(!Directory.Exists(Places.Logs))return;
             Places.CheckFolders(Places.Logs);
@@ -85,9 +95,21 @@ namespace CodexTemp
                             if(item.Event=="end"){end=item;break;}
                             if(item.Event!="file" || item.Bytes<0 || item.Allocated<0) throw new InvalidDataException("日志条目无效");
                             string path=Places.Clean(item.FileName);
+                            if(completed!=null)
+                            {
+                                if(item.Status=="成功")
+                                {
+                                    LogLine prior;
+                                    var when=DateTimeOffset.Parse(item.When,CultureInfo.InvariantCulture);
+                                    if(!completed.TryGetValue(path,out prior) || when>DateTimeOffset.Parse(prior.When,CultureInfo.InvariantCulture))
+                                        completed[path]=item;
+                                }
+                                continue;
+                            }
                             group.Add(new Entry {PathName=path,Bytes=item.Bytes,Allocated=item.Allocated,
                                 Purpose=item.Reason,Status=item.Status,Note=item.Origin+"   "+item.Reason});
                         }
+                        if(completed!=null)continue;
                         int ok=group.Files.Count(e=>e.Status=="成功");
                         group.Label=(end==null?"执行中或未完整结束":end.Status)+"   成功 "+ok+" / "+header.Total;
                         group.Detail=header.Mode+"   "+(header.Mode=="移入回收站"?"移入回收站未释放空间":

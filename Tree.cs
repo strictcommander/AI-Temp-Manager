@@ -21,7 +21,7 @@ namespace CodexTemp
         internal Page PageType;
         public int Level {get; internal set;}
         public string Label {get; internal set;}
-        public string Extra {get{return Level==1 && PageType==Page.Current ? "   ·   "+Children.Count+" 轮" : "";}}
+        public string Extra {get{return Level==1 && PageType==Page.Current ? "   ·   "+Children.Count+" 轮待清理" : "";}}
         public string Detail {get; internal set;}
         public string PathName {get; internal set;}
         public string Hint {get; internal set;}
