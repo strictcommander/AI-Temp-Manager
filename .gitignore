@@ -1,0 +1,9 @@
+# 仓库只收录源码和构建入口。
+*
+!.gitignore
+!*.cs
+!*.xaml
+!*.manifest
+!build.ps1
+!README.md
+!*.csproj
