@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace CodexTemp
@@ -48,18 +50,41 @@ namespace CodexTemp
                 return true;
             });
             if(!pending) return "第 "+record.Number+" 轮已归档，共 "+record.Files.Count+" 个文件。"+name;
-            var start=new ProcessStartInfo
-            {
-                FileName=Assembly.GetExecutingAssembly().Location,
-                Arguments="settle "+session.Id+" "+record.TurnId,
-                WorkingDirectory=Places.Store,UseShellExecute=false,CreateNoWindow=true,
-                WindowStyle=ProcessWindowStyle.Hidden
-            };
-            using(var process=Process.Start(start))
-            {
-                if(process==null) throw new IOException("清单已暂存，未能启动完成状态检查，请在管理器中刷新。");
-            }
+            StartFollow(session.Id,record.TurnId);
             return "本轮已暂存 "+record.Files.Count+" 个文件。正常完成后归档。"+name;
+        }
+
+        // 禁止继承 PowerShell 管道。否则登记进程退出后，调用者还会等待归档进程关闭输出，
+        // 而归档进程正等待这一轮正常结束，两者会互相等待。
+        [StructLayout(LayoutKind.Sequential)]
+        struct Startup
+        {
+            public int Size;
+            public IntPtr Reserved,Desktop,Title;
+            public uint X,Y,Width,Height,Columns,Rows,Fill,Flags;
+            public ushort Show,Unused;
+            public IntPtr Bytes,Input,Output,Error;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Child
+        {
+            public IntPtr Process,Thread;
+            public uint ProcessId,ThreadId;
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool CreateProcess(string exe,StringBuilder args,IntPtr processSecurity,IntPtr threadSecurity,
+            bool inherit,uint flags,IntPtr environment,string directory,ref Startup startup,out Child process);
+        [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);
+        static void StartFollow(string thread,string turn)
+        {
+            if(!Json.GuidText(thread)||!Json.GuidText(turn))throw new InvalidDataException("轮次标识无效。");
+            string app=Assembly.GetExecutingAssembly().Location;
+            var args=new StringBuilder("\""+app+"\" settle "+thread+" "+turn);
+            var start=new Startup { Size=Marshal.SizeOf(typeof(Startup)),Flags=1,Show=0 };
+            Child child;
+            if(!CreateProcess(app,args,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Places.Store,ref start,out child))
+                throw new Win32Exception(Marshal.GetLastWin32Error(),"已暂存，但完成检查未启动。可在管理器中刷新。");
+            CloseHandle(child.Thread);CloseHandle(child.Process);
         }
 
         // 只把本程序的暂存清单移到正式目录，不移动清单所指向的文件。
@@ -101,6 +126,7 @@ namespace CodexTemp
             var session=Session.Read(path);
             if(!Places.Compare.Equals(session.Id,thread))throw new InvalidDataException("会话不匹配。");
             DateTime deadline=DateTime.UtcNow.AddMinutes(15);
+            long previous=-1;
             using(var signal=new AutoResetEvent(false))
             using(var watcher=new FileSystemWatcher(Path.GetDirectoryName(path),Path.GetFileName(path)))
             {
@@ -111,12 +137,17 @@ namespace CodexTemp
                 watcher.EnableRaisingEvents=true;
                 while(File.Exists(pending) && File.Exists(path) && DateTime.UtcNow<deadline)
                 {
-                    var turns=session.Turns();Turn t=turns.Find(turn);
-                    if(t==null || t.Rejected || !t.IsUser)return 0;
-                    if(t.Success){Promote(session,t);return 0;}
-                    if(turns.Last!=t && turns.Last!=null && turns.Last.IsUser)return 0;
-                    signal.WaitOne(TimeSpan.FromSeconds(20));
-                    Thread.Sleep(350);
+                    long length=new FileInfo(path).Length;
+                    if(length!=previous)
+                    {
+                        previous=length;
+                        var turns=session.Turns();Turn t=turns.Find(turn);
+                        if(t==null || t.Rejected || !t.IsUser)return 0;
+                        if(t.Success){Promote(session,t);return 0;}
+                        if(turns.Last!=t && turns.Last!=null && turns.Last.IsUser)return 0;
+                    }
+                    // 日志仍被持有时，Windows 可以推迟修改时间及通知；独立核对实际追加长度。
+                    if(signal.WaitOne(TimeSpan.FromSeconds(2)))Thread.Sleep(250);
                 }
             }
             return 0;
@@ -132,6 +163,8 @@ namespace CodexTemp
             string activation=Path.Combine(Places.Store,"启用.json");
             if(!File.Exists(activation))throw new InvalidDataException("缺少规范启用时间，请检查记录目录。");
             DateTimeOffset since=DateTimeOffset.Parse(Json.Read<Activation>(activation).Start,CultureInfo.InvariantCulture);
+            string initial=Path.Combine(Places.Store,"启用时会话长度.json");
+            var baseline=File.Exists(initial) ? Json.Read<Dictionary<string,long>>(initial) : new Dictionary<string,long>();
             var staging=new HashSet<string>(Places.Compare);
             if(Directory.Exists(Places.Staging))
             {
@@ -151,7 +184,10 @@ namespace CodexTemp
                 string id=stem.Substring(stem.Length-36);
                 if(!Json.GuidText(id)) continue;
                 bool awaiting=staging.Contains(id);
-                if(!awaiting && (page!=Page.Current || File.GetLastWriteTimeUtc(log)<since.UtcDateTime)) continue;
+                long oldLength;
+                if(!awaiting && (page!=Page.Current ||
+                    (baseline.TryGetValue(id,out oldLength) && oldLength==new FileInfo(log).Length &&
+                    File.GetLastWriteTimeUtc(log)<since.UtcDateTime && !Directory.Exists(Path.Combine(Places.Records,id))))) continue;
                 try
                 {
                     var session=Session.Read(log);

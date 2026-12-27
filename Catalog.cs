@@ -62,7 +62,7 @@ namespace CodexTemp
     }
     internal sealed class Group
     {
-        internal string Project, ThreadKey, Title, TurnKey, Label, Detail;
+        internal string Project, ThreadKey, Title, TurnKey, Label, Detail, Location;
         internal int Number;
         internal bool Unknown;
         internal DateTimeOffset Time;
@@ -105,7 +105,7 @@ namespace CodexTemp
             var checkedTurns=Alpha.Inspect(data,mode,stop,progress);
             if (mode==Page.History) { Audit.Read(data,stop); return data; }
             var names=new Names(data.Warnings);
-            data.ReadRecords(names,mode,stop,progress);
+            data.ReadRecords(names,mode,stop,progress,checkedTurns);
             if(mode==Page.Current)Alpha.Missing(data,names,checkedTurns);
             if (mode==Page.Legacy)
             {
@@ -114,7 +114,7 @@ namespace CodexTemp
             }
             return data;
         }
-        void ReadRecords(Names names,Page mode,CancellationToken stop,Action<string> progress)
+        void ReadRecords(Names names,Page mode,CancellationToken stop,Action<string> progress,List<Alpha.Observed> observed)
         {
             if (!Directory.Exists(Places.Records))
                 throw new DirectoryNotFoundException("固定记录目录不存在："+Places.Records);
@@ -133,7 +133,17 @@ namespace CodexTemp
                     {
                         Record r=Json.Read<Record>(file);
                         if (r==null) throw new InvalidDataException("空白记录");
-                        r.Validate(file); records.Add(r);
+                        r.Validate(file);
+                        var source=observed.FirstOrDefault(o=>Places.Compare.Equals(o.Session.Id,r.ThreadId));
+                        if(source!=null)
+                        {
+                            var turn=source.Timeline.Find(r.TurnId);
+                            if(turn==null || !turn.Success || turn.Number!=r.Number ||
+                                DateTimeOffset.Parse(r.Started)!=DateTimeOffset.Parse(turn.Started) ||
+                                DateTimeOffset.Parse(r.Completed)!=DateTimeOffset.Parse(turn.Completed))
+                                throw new InvalidDataException("登记内容与对话的实际完成状态不符。");
+                        }
+                        records.Add(r);
                     }
                     catch(Exception e)
                     {
@@ -148,7 +158,7 @@ namespace CodexTemp
             {
                 var time=DateTimeOffset.Parse(r.Started,CultureInfo.InvariantCulture).ToLocalTime();
                 var group=new Group {Project=r.Project,ThreadKey=r.ThreadId,Title=names.Title(r.ThreadId,r.Title),
-                    TurnKey=r.TurnId,Number=r.Number,Time=time,Label="第 "+r.Number+" 轮    "+time.ToString("yyyy-MM-dd  HH:mm"), Detail=r.Workspace};
+                    TurnKey=r.TurnId,Number=r.Number,Time=time,Label="第 "+r.Number+" 轮    "+time.ToString("yyyy-MM-dd  HH:mm"), Detail=r.Workspace,Location=r.Workspace};
                 foreach(var f in r.Files)
                 {
                     stop.ThrowIfCancellationRequested();
@@ -212,16 +222,24 @@ namespace CodexTemp
         internal void Visit(string[] extras)
         {
             progress("正在匹配旧对话的项目和名称");
+            // 只使用明确的工作路径和对话编号对应关系。多个对话共用工作区时不推断归属。
+            foreach(var earlier in names.Earlier.Values)
+            {
+                List<Session> items;
+                if(!byFolder.TryGetValue(earlier.folder,out items))byFolder[earlier.folder]=items=new List<Session>();
+                items.Add(new Session{Id=earlier.id,Directory=earlier.folder});
+            }
             foreach(string path in Session.Paths("rollout-*.jsonl"))
             {
                 stop.ThrowIfCancellationRequested();
                 try
                 {
                     var session=Session.Read(path);
+                    if(session.ThreadSource=="subagent") continue;
                     List<Session> sessions;
                     if(!byFolder.TryGetValue(session.Directory,out sessions))
                         byFolder[session.Directory]=sessions=new List<Session>();
-                    sessions.Add(session);
+                    if(!sessions.Any(s=>Places.Compare.Equals(s.Id,session.Id)))sessions.Add(session);
                 }
                 catch(Exception e) {if(!Catalog.ReadProblem(e)) throw; Problem(path,e);}
             }
@@ -237,9 +255,13 @@ namespace CodexTemp
                     List<Session> sessions;
                     bool matched=byFolder.TryGetValue(workspace,out sessions) && sessions.Count==1;
                     string key=matched ? sessions[0].Id : workspace;
-                    string title=matched ? names.Title(key,Path.GetFileName(workspace)+"（缺少标题）") :
-                        Path.GetFileName(workspace)+"（未匹配对话）";
-                    Scan(root,"无项目对话",key,title,d,"旧工作目录");
+                    string title=matched ? names.Title(key,d.ToString("yyyy-MM-dd")+"  ·  "+Path.GetFileName(workspace)+"（缺少标题）") :
+                        d.ToString("yyyy-MM-dd")+"  ·  "+Path.GetFileName(workspace)+
+                        (sessions!=null && sessions.Count>1?"（多个对话共用）":"（未匹配对话）");
+                    EarlierThread known;
+                    string category=matched && names.Earlier.TryGetValue(key,out known) && !String.IsNullOrWhiteSpace(known.project)
+                        ? known.project : "无项目对话";
+                    Scan(root,category,key,title,d,"旧工作目录");
                 }
             }
             progress("正在排查项目中的临时目录");
@@ -257,6 +279,8 @@ namespace CodexTemp
                     if(Directory.Exists(dir)) Scan(dir,project,dir,"未匹配对话 · "+part,DateTimeOffset.MinValue,"项目临时目录，来源待核实");
                 }
             }
+            foreach(string dedicated in new[]{@"C:\CodexTemp",@"C:\Codex临时文件",@"D:\CodexTemp",@"D:\Codex临时文件"})
+                if(Directory.Exists(dedicated))Scan(dedicated,"独立临时目录",dedicated,"未匹配对话 · "+dedicated,DateTimeOffset.MinValue,"独立临时目录，来源待核实");
             foreach(string temp in new[]{Path.GetTempPath().TrimEnd('\\'),@"C:\Temp",@"D:\Temp"}.Distinct(Places.Compare))
             {
                 foreach(string dir in ListDirs(temp))
@@ -296,7 +320,7 @@ namespace CodexTemp
                     {
                         Places.CheckFolders(dir);
                         var group=new Group {Project=project,ThreadKey=thread,Title=title,TurnKey=dir,Time=day,
-                            Label="轮次未记录  ·  "+(dir==root ? Path.GetFileName(root) : dir.Substring(root.Length+1)),Detail=dir};
+                            Label="轮次未记录  ·  "+(dir==root ? Path.GetFileName(root) : dir.Substring(root.Length+1)),Detail=dir,Location=root};
                         var listed=new List<FileInfo>();
                         foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos())
                         {

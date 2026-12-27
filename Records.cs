@@ -84,6 +84,13 @@ namespace CodexTemp
     }
     public sealed class ProjectMap { public string path {get;set;} public string label {get;set;} }
     public sealed class IndexLine { public string id{get;set;} public string thread_name{get;set;} }
+    public sealed class EarlierThread
+    {
+        public string id {get;set;}
+        public string folder {get;set;}
+        public string title {get;set;}
+        public string project {get;set;}
+    }
     public sealed class Header
     {
         public string type {get;set;}
@@ -139,6 +146,10 @@ namespace CodexTemp
         internal static Session Current()
         {
             string id=Environment.GetEnvironmentVariable("CODEX_THREAD_ID");
+            return ById(id);
+        }
+        internal static Session ById(string id)
+        {
             if(!Json.GuidText(id)) throw new InvalidDataException("需要在当前 Codex 对话中登记。");
             string[] found=Paths("rollout-*-"+id+".jsonl").ToArray();
             if (found.Length!=1) throw new InvalidDataException("当前对话记录不存在或不唯一，已停止登记。");
@@ -152,6 +163,7 @@ namespace CodexTemp
     {
         internal readonly List<ProjectMap> Projects;
         internal readonly Dictionary<string,string> Titles=new Dictionary<string,string>(Places.Compare);
+        internal readonly Dictionary<string,EarlierThread> Earlier=new Dictionary<string,EarlierThread>(Places.Compare);
         internal Names(List<string> warnings)
         {
             Projects=new List<ProjectMap>();
@@ -165,6 +177,19 @@ namespace CodexTemp
                 {
                     if (p==null || String.IsNullOrWhiteSpace(p.label)) throw new InvalidDataException("项目名缺失。");
                     p.path=Places.Clean(p.path.TrimEnd('\\')); Projects.Add(p);
+                }
+            }
+            string earlier=Path.Combine(Places.Store,"旧对话目录.json");
+            if(File.Exists(earlier))
+            {
+                var all=Json.Read<List<EarlierThread>>(earlier);
+                if(all==null)throw new InvalidDataException("旧对话目录索引无效。");
+                foreach(var thread in all)
+                {
+                    if(thread==null || !Json.GuidText(thread.id) || !Places.Under(Places.Clean(thread.folder),Places.Home))
+                        throw new InvalidDataException("旧会话目录记录无效。");
+                    if(!String.IsNullOrWhiteSpace(thread.title))Titles[thread.id]=thread.title;
+                    Earlier.Add(thread.id,thread);
                 }
             }
             string index=Path.Combine(Places.Codex,"session_index.jsonl");
@@ -239,7 +264,7 @@ namespace CodexTemp
         }
         internal static string Run(string[] args)
         {
-            string purpose=null, project=null, title=null, turn=null; bool empty=false;
+            string purpose=null, project=null, title=null, turn=null, thread=null; bool empty=false;
             var files=new List<RecordedFile>();
             var seen=new HashSet<string>(Places.Compare);
             if (args.Length<2 || args[0]!="record") throw new ArgumentException("只支持 record --empty 或 record --purpose 用途 --file 绝对路径。");
@@ -252,6 +277,7 @@ namespace CodexTemp
                 switch (op)
                 {
                     case "--turn": turn=value;break;
+                    case "--thread":thread=value;break;
                     case "--title":title=value;break;
                     case "--project":project=value;break;
                     case "--purpose":purpose=value;break;
@@ -269,12 +295,25 @@ namespace CodexTemp
                 }
             }
             if (empty == (files.Count!=0)) throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
-            Session session=Session.Current();
+            if(thread!=null && turn==null)throw new InvalidDataException("补登其他对话必须同时指定已完成的轮次。");
+            Session session=thread==null?Session.Current():Session.ById(thread);
             Timeline timeline=session.Turns();
             Turn slot=turn==null ? timeline.Last : timeline.Find(turn);
             if(slot==null || !slot.IsUser || slot.Rejected)
                 throw new InvalidDataException("不是可登记的用户轮次。取消、中断、失败、工具消息和子任务均不单独计数。");
+            if((thread!=null || turn!=null) && !slot.Success)
+                throw new InvalidDataException("只能补登已经正常完成的指定轮次。");
+            foreach(var f in files)
+            {
+                DateTime created=DateTime.FromFileTimeUtc(f.Identity.Created);
+                if(created<DateTimeOffset.Parse(slot.Started).UtcDateTime ||
+                    (slot.Success && created>DateTimeOffset.Parse(slot.Completed).UtcDateTime))
+                    throw new InvalidDataException("文件创建时间不属于本轮，不能登记："+f.Path);
+            }
             var warnings=new List<string>();var names=new Names(warnings);
+            EarlierThread earlier;
+            if(project==null && names.Earlier.TryGetValue(session.Id,out earlier) && !String.IsNullOrWhiteSpace(earlier.project))
+                project=earlier.project;
             var record=new Record {Schema=2,ThreadId=session.Id,Title=title??names.Title(session.Id,null),
                 Project=project??names.Project(session.Directory),Workspace=session.Directory,
                 TurnId=slot.Id,Number=slot.Number,Started=slot.Started,Completed=slot.Completed,
