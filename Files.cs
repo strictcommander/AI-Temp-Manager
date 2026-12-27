@@ -33,6 +33,7 @@ namespace CodexTemp
         internal static readonly string Home = Path.Combine(User, "Documents", "Codex");
         internal static readonly string Store = Path.Combine(Home, "临时文件记录");
         internal static readonly string Records = Path.Combine(Store, "记录");
+        internal static readonly string Staging = Path.Combine(Store, "暂存");
         internal static readonly string Logs = Path.Combine(Store, "删除历史");
         internal static readonly string Codex = Path.Combine(User, ".codex");
         internal static readonly StringComparer Compare = StringComparer.OrdinalIgnoreCase;
@@ -225,6 +226,16 @@ namespace CodexTemp
         internal static Stamp InspectListed(string path,FileAttributes attributes)
         {
             using (FileGuard guard = new FileGuard(path,Mode.Probe,null,attributes)) return guard.Data;
+        }
+        internal static void RequireSinglePlainFile(SafeFileHandle handle,string path)
+        {
+            Info info;
+            if(!GetFileInformationByHandle(handle,out info))throw new Win32Exception(Marshal.GetLastWin32Error());
+            CheckAttributes((FileAttributes)info.Attr);
+            var actual=new StringBuilder(Math.Max(512,path.Length+16));
+            uint count=GetFinalPathNameByHandle(handle,actual,(uint)actual.Capacity,0);
+            if(info.Links!=1 || count==0 || count>=actual.Capacity || !Places.Compare.Equals(actual.ToString(),@"\\?\"+path))
+                throw new InvalidDataException("清单位置不一致或存在链接，已阻止写入。");
         }
         public void Dispose() { Handle.Dispose(); }
     }

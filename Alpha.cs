@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+
+namespace CodexTemp
+{
+    public sealed class Activation { public string Start {get;set;} }
+
+    internal static class Alpha
+    {
+        internal static string Name(string thread,string turn,bool pending)
+        {
+            if(!Json.GuidText(thread) || !Json.GuidText(turn)) throw new InvalidDataException("对话或轮次编号错误。");
+            return Path.Combine(pending?Places.Staging:Places.Records,thread,turn+(pending?".pending":".json"));
+        }
+        static T Locked<T>(string thread,Func<T> work)
+        {
+            using(var mutex=new Mutex(false,@"Local\CodexTempAlpha-"+thread.ToLowerInvariant()))
+            {
+                bool locked=false;
+                try
+                {
+                    try {locked=mutex.WaitOne(TimeSpan.FromSeconds(12));}
+                    catch(AbandonedMutexException) {locked=true;}
+                    if(!locked) throw new IOException("另一个进程仍在处理这个对话，请稍后刷新。");
+                    return work();
+                }
+                finally {if(locked)mutex.ReleaseMutex();}
+            }
+        }
+        internal static string Register(Session session,Record record)
+        {
+            bool pending=record.Number==0;
+            string name=Name(session.Id,record.TurnId,pending);
+            Locked(session.Id,delegate
+            {
+                if(File.Exists(Name(session.Id,record.TurnId,false)) || File.Exists(Name(session.Id,record.TurnId,true)))
+                    throw new IOException("该轮已登记或暂存，未覆盖已有清单。");
+                record.Validate(name,pending); Json.WriteNew(name,record);
+                Record check=Json.Read<Record>(name);
+                check.Validate(name,pending);
+                if(check.Files.Count!=record.Files.Count)throw new InvalidDataException("清单回读失败。");
+                return true;
+            });
+            if(!pending) return "第 "+record.Number+" 轮已归档，共 "+record.Files.Count+" 个文件。"+name;
+            var start=new ProcessStartInfo
+            {
+                FileName=Assembly.GetExecutingAssembly().Location,
+                Arguments="settle "+session.Id+" "+record.TurnId,
+                WorkingDirectory=Places.Store,UseShellExecute=false,CreateNoWindow=true,
+                WindowStyle=ProcessWindowStyle.Hidden
+            };
+            using(var process=Process.Start(start))
+            {
+                if(process==null) throw new IOException("清单已暂存，未能启动完成状态检查，请在管理器中刷新。");
+            }
+            return "本轮已暂存 "+record.Files.Count+" 个文件。正常完成后归档。"+name;
+        }
+
+        // 只把本程序的暂存清单移到正式目录，不移动清单所指向的文件。
+        internal static bool Promote(Session session,Turn turn)
+        {
+            if(turn==null || !turn.Success || turn.Number<1)return false;
+            return Locked(session.Id,delegate
+            {
+                string pending=Name(session.Id,turn.Id,true),final=Name(session.Id,turn.Id,false);
+                if(!File.Exists(pending))return File.Exists(final);
+                if(File.Exists(final))throw new InvalidDataException("同一轮同时存在正式和暂存清单，已停止。");
+                Places.CheckFolders(Path.GetDirectoryName(pending));
+                Record r=Json.Read<Record>(pending);r.Validate(pending,true);
+                if(!Places.Compare.Equals(r.ThreadId,session.Id) || !Places.Compare.Equals(r.TurnId,turn.Id) ||
+                    DateTimeOffset.Parse(r.Started)!=DateTimeOffset.Parse(turn.Started))
+                    throw new InvalidDataException("暂存记录与实际开头不一致。");
+                r.Number=turn.Number;r.Completed=turn.Completed;
+                r.Validate(final);
+                Places.MakeStore(Path.GetDirectoryName(final));
+                byte[] body=Json.Utf8.GetBytes(Json.Encode(r));
+                if(body.Length>67108864) throw new InvalidDataException("完成记录过大。");
+                using(var f=new FileStream(pending,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                {
+                    FileGuard.RequireSinglePlainFile(f.SafeFileHandle,pending);
+                    f.Write(body,0,body.Length);f.SetLength(body.Length);f.Flush(true);
+                }
+                var check=Json.Read<Record>(pending);check.Validate(final);
+                if(check.Number!=turn.Number || check.Files.Count!=r.Files.Count) throw new InvalidDataException("归档回读失败。");
+                File.Move(pending,final);return true;
+            });
+        }
+
+        // 启动后只等这一轮，不建立自启动服务。程序退出或重启后由刷新继续核实。
+        internal static int Follow(string thread,string turn)
+        {
+            string pending=Name(thread,turn,true);
+            if(!File.Exists(pending))return 0;
+            string path=Session.Paths("rollout-*-"+thread+".jsonl").Single();
+            var session=Session.Read(path);
+            if(!Places.Compare.Equals(session.Id,thread))throw new InvalidDataException("会话不匹配。");
+            DateTime deadline=DateTime.UtcNow.AddMinutes(15);
+            using(var signal=new AutoResetEvent(false))
+            using(var watcher=new FileSystemWatcher(Path.GetDirectoryName(path),Path.GetFileName(path)))
+            {
+                watcher.NotifyFilter=NotifyFilters.LastWrite|NotifyFilters.Size|NotifyFilters.FileName;
+                watcher.Changed+=delegate{signal.Set();};
+                watcher.Renamed+=delegate{signal.Set();};
+                watcher.Error+=delegate{signal.Set();};
+                watcher.EnableRaisingEvents=true;
+                while(File.Exists(pending) && File.Exists(path) && DateTime.UtcNow<deadline)
+                {
+                    var turns=session.Turns();Turn t=turns.Find(turn);
+                    if(t==null || t.Rejected || !t.IsUser)return 0;
+                    if(t.Success){Promote(session,t);return 0;}
+                    if(turns.Last!=t && turns.Last!=null && turns.Last.IsUser)return 0;
+                    signal.WaitOne(TimeSpan.FromSeconds(20));
+                    Thread.Sleep(350);
+                }
+            }
+            return 0;
+        }
+        internal sealed class Observed
+        {
+            internal Session Session;
+            internal Timeline Timeline;
+        }
+        internal static List<Observed> Inspect(Catalog data,Page page,CancellationToken cancel,Action<string> progress)
+        {
+            var result=new List<Observed>();
+            string activation=Path.Combine(Places.Store,"启用.json");
+            if(!File.Exists(activation))throw new InvalidDataException("缺少规范启用时间，请检查记录目录。");
+            DateTimeOffset since=DateTimeOffset.Parse(Json.Read<Activation>(activation).Start,CultureInfo.InvariantCulture);
+            var staging=new HashSet<string>(Places.Compare);
+            if(Directory.Exists(Places.Staging))
+            {
+                Places.CheckFolders(Places.Staging);
+                foreach(var dir in Directory.EnumerateDirectories(Places.Staging))
+                {
+                    if(!Json.GuidText(Path.GetFileName(dir)) || (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)
+                    {data.Warnings.Add("异常暂存目录："+dir);continue;}
+                    if(Directory.EnumerateFiles(dir,"*.pending").Any())staging.Add(Path.GetFileName(dir));
+                }
+            }
+            foreach(var log in Session.Paths("rollout-*.jsonl"))
+            {
+                cancel.ThrowIfCancellationRequested();
+                string stem=Path.GetFileNameWithoutExtension(log);
+                if(stem.Length<36)continue;
+                string id=stem.Substring(stem.Length-36);
+                if(!Json.GuidText(id)) continue;
+                bool awaiting=staging.Contains(id);
+                if(!awaiting && (page!=Page.Current || File.GetLastWriteTimeUtc(log)<since.UtcDateTime)) continue;
+                try
+                {
+                    var session=Session.Read(log);
+                    if(!Places.Compare.Equals(id,session.Id)) throw new InvalidDataException("对话编号不符。");
+                    if(session.ThreadSource=="subagent")continue;
+                    progress("正在核对用户轮次的完成状态");
+                    Timeline turns;
+                    using(var s=Json.OpenShared(log))turns=Timeline.Read(s,session.ThreadSource,cancel);
+                    if(awaiting)
+                    {
+                        staging.Remove(id);
+                        string dir=Path.Combine(Places.Staging,id);
+                        foreach(var p in Directory.GetFiles(dir,"*.pending"))
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            var turn=turns.Find(Path.GetFileNameWithoutExtension(p));
+                            if(turn!=null && turn.Success)Promote(session,turn);
+                            else
+                            {
+                                data.Unfinished++;
+                                var record=Json.Read<Record>(p);record.Validate(p,true);
+                                if(page==Page.Legacy)
+                                {
+                                    bool ended=turn!=null && turn.Rejected;
+                                    var group=new Group {Project=record.Project,ThreadKey=record.ThreadId,
+                                        Title=record.Title,TurnKey=record.TurnId,Label=ended?"已取消或失败 · 不计轮次":"尚未完成 · 不计轮次",
+                                        Detail=record.Workspace,Time=DateTimeOffset.Parse(record.Started)};
+                                    foreach(var f in record.Files)
+                                    {
+                                        if(!data.Known.Add(f.Path))continue;
+                                        var row=Entry.Check(f.Path,f.Purpose,f.Identity,true);
+                                        if(!ended){row.CanSelect=false;row.Status="尚未完成";}
+                                        group.Add(row);
+                                    }
+                                    if(group.Files.Count>0)data.Groups.Add(group);
+                                }
+                            }
+                        }
+                    }
+                    if(page==Page.Current)result.Add(new Observed {Session=session,Timeline=turns});
+                }
+                catch(Exception e)
+                {
+                    if(!Catalog.ReadProblem(e))throw;
+                    data.Warnings.Add("轮次核对失败 "+id+"   "+e.Message);
+                }
+            }
+            foreach(string id in staging)data.Warnings.Add("未找到暂存清单对应的对话，未归档。"+id);
+            return result;
+        }
+        internal static void Missing(Catalog data,Names names,List<Observed> seen)
+        {
+            DateTimeOffset since=DateTimeOffset.Parse(Json.Read<Activation>(Path.Combine(Places.Store,"启用.json")).Start,CultureInfo.InvariantCulture);
+            var existing=new HashSet<string>(data.Groups.Select(g=>g.ThreadKey+"|"+g.TurnKey),Places.Compare);
+            foreach(var observation in seen)
+            {
+                Session s=observation.Session;
+                var covered=data.Groups.Where(g=>Places.Compare.Equals(g.ThreadKey,s.Id)).ToArray();
+                foreach(Turn t in observation.Timeline.Complete)
+                {
+                    if(existing.Contains(s.Id+"|"+t.Id))continue;
+                    if(covered.Length==0 && DateTimeOffset.Parse(t.Completed)<since)continue;
+                    string project;
+                    try {project=covered.Length>0 ? covered[0].Project : names.Project(s.Directory);}
+                    catch(InvalidDataException) {project=Path.GetFileName(s.Directory)+"（待核实项目）";}
+                    var time=DateTimeOffset.Parse(t.Started).ToLocalTime();
+                    data.Groups.Add(new Group {Project=project,ThreadKey=s.Id,Title=names.Title(s.Id,"标题待核实 · "+s.Id),
+                        TurnKey=t.Id,Number=t.Number,Time=time,Label="第 "+t.Number+" 轮    "+time.ToString("yyyy-MM-dd  HH:mm"),
+                        Detail="这一轮正常完成，但没有可核实的临时文件清单。未计入可清理空间。",Unknown=true});
+                    data.MissingCount++;
+                }
+            }
+        }
+    }
+}

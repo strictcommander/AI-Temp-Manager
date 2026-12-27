@@ -59,15 +59,17 @@ namespace CodexTemp
         public string TurnId { get;set; }
         public int Number { get;set; }
         public string Started { get;set; }
+        public string Completed { get;set; }
         public string Recorded { get;set; }
         public List<RecordedFile> Files {get;set;}
-        internal void Validate(string path)
+        internal void Validate(string path,bool pending=false)
         {
             DateTimeOffset d;
-            if (Schema!=1 || !Json.GuidText(ThreadId) || !Json.GuidText(TurnId) || Number < 1 ||
+            if (Schema!=2 || !Json.GuidText(ThreadId) || !Json.GuidText(TurnId) ||
+                (!pending && (Number<1 || !DateTimeOffset.TryParse(Completed,out d))) ||
                 String.IsNullOrWhiteSpace(Title) || String.IsNullOrWhiteSpace(Project) || Files==null ||
                 !DateTimeOffset.TryParse(Started,out d) || !DateTimeOffset.TryParse(Recorded,out d) ||
-                !Places.Compare.Equals(path,Path.Combine(Places.Records,ThreadId,TurnId+".json")))
+                !Places.Compare.Equals(path,Alpha.Name(ThreadId,TurnId,pending)))
                 throw new InvalidDataException("记录格式或轮次标识不正确。");
             Places.Clean(Workspace);
             foreach (var f in Files)
@@ -93,52 +95,12 @@ namespace CodexTemp
         public string cwd {get;set;}
         public string thread_source {get;set;}
     }
-    public sealed class TurnEvent
-    {
-        public string type {get;set;}
-        public string timestamp {get;set;}
-        public TurnData payload {get;set;}
-    }
-    public sealed class TurnData
-    {
-        public string type {get;set;}
-        public string turn_id {get;set;}
-    }
     internal sealed class Session
     {
-        internal string Id, Directory, Source;
-        internal List<TurnEvent> Turns()
+        internal string Id, Directory, Source, ThreadSource;
+        internal Timeline Turns()
         {
-            var result=new List<TurnEvent>();
-            var ids=new HashSet<string>(Places.Compare);
-            var parser=Json.New();
-            // 逐段读取，只解析轮次开始事件。跳过长工具输出，不把聊天内容复制进记录。
-            using (var r=Json.OpenShared(Source))
-            {
-                char[] buffer=new char[65536]; var line=new StringBuilder(1024);
-                int total;
-                while ((total=r.Read(buffer,0,buffer.Length))>0)
-                {
-                    int pos=0;
-                    while (pos<total)
-                    {
-                        int end=Array.IndexOf(buffer,'\n',pos,total-pos);
-                        int take=(end<0 ? total : end)-pos;
-                        if (line.Length<16384) line.Append(buffer,pos,Math.Min(take,16384-line.Length));
-                        if (end<0) break;
-                        string s=line.ToString(); line.Clear(); pos=end+1;
-                        if (s.IndexOf("\"task_started\"",StringComparison.Ordinal)<0 ||
-                            s.IndexOf("\"event_msg\"",StringComparison.Ordinal)<0) continue;
-                        if (s.Length>=16384) throw new InvalidDataException("轮次事件长度异常。");
-                        var evt=parser.Deserialize<TurnEvent>(s);
-                        if (evt==null || evt.type!="event_msg" || evt.payload==null || evt.payload.type!="task_started") continue;
-                        if (!Json.GuidText(evt.payload.turn_id) || !ids.Add(evt.payload.turn_id))
-                            throw new InvalidDataException("轮次编号无效或重复。");
-                        result.Add(evt);
-                    }
-                }
-            }
-            return result;
+            using (var reader=Json.OpenShared(Source)) return Timeline.Read(reader,ThreadSource,CancellationToken.None);
         }
         internal static Session Read(string path)
         {
@@ -153,7 +115,7 @@ namespace CodexTemp
                 Meta m=header.payload;
                 string cwd=m.cwd;
                 if (cwd.StartsWith(@"\\?\",StringComparison.Ordinal)) cwd=cwd.Substring(4);
-                return new Session {Id=m.id, Directory=Places.Clean(cwd.TrimEnd('\\')),Source=path};
+                return new Session {Id=m.id, Directory=Places.Clean(cwd.TrimEnd('\\')),Source=path,ThreadSource=m.thread_source};
             }
         }
         internal static IEnumerable<string> Paths(string pattern)
@@ -308,21 +270,17 @@ namespace CodexTemp
             }
             if (empty == (files.Count!=0)) throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
             Session session=Session.Current();
-            List<TurnEvent> turns=session.Turns();
-            int index=turn==null ? turns.Count-1 : turns.FindIndex(e=>Places.Compare.Equals(e.payload.turn_id,turn));
-            if (index<0) throw new InvalidDataException("对话中没有对应轮次。");
-            TurnEvent started=turns[index];
-            var warnings=new List<string>(); var names=new Names(warnings);
-            var record=new Record {Schema=1,ThreadId=session.Id,Title=title??names.Title(session.Id,null),
+            Timeline timeline=session.Turns();
+            Turn slot=turn==null ? timeline.Last : timeline.Find(turn);
+            if(slot==null || !slot.IsUser || slot.Rejected)
+                throw new InvalidDataException("不是可登记的用户轮次。取消、中断、失败、工具消息和子任务均不单独计数。");
+            var warnings=new List<string>();var names=new Names(warnings);
+            var record=new Record {Schema=2,ThreadId=session.Id,Title=title??names.Title(session.Id,null),
                 Project=project??names.Project(session.Directory),Workspace=session.Directory,
-                TurnId=started.payload.turn_id,Number=index+1,Started=started.timestamp,
+                TurnId=slot.Id,Number=slot.Number,Started=slot.Started,Completed=slot.Completed,
                 Recorded=DateTimeOffset.Now.ToString("o"),Files=files};
             if(String.IsNullOrWhiteSpace(record.Title)) throw new InvalidDataException("索引里还没有当前对话名称，请用 --title 指定实际标题。");
-            string pathName=Path.Combine(Places.Records,record.ThreadId,record.TurnId+".json");
-            record.Validate(pathName); Json.WriteNew(pathName,record);
-            Record check=Json.Read<Record>(pathName);check.Validate(pathName);
-            if (check.Files.Count!=files.Count) throw new InvalidDataException("记录回读失败。");
-            return "已登记第 "+record.Number+" 轮，共 "+files.Count+" 个文件。"+pathName;
+            return Alpha.Register(session,record);
         }
     }
 }

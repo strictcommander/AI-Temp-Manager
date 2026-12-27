@@ -64,6 +64,7 @@ namespace CodexTemp
     {
         internal string Project, ThreadKey, Title, TurnKey, Label, Detail;
         internal int Number;
+        internal bool Unknown;
         internal DateTimeOffset Time;
         internal List<Entry> Files=new List<Entry>();
         internal void Add(Entry file)
@@ -84,6 +85,7 @@ namespace CodexTemp
         internal int SkippedLinks;
         internal int DuplicateCount;
         internal int RecordCount;
+        internal int MissingCount, Unfinished;
         internal IEnumerable<Entry> All { get { return Groups.SelectMany(g=>g.Files); } }
         internal static bool FileProblem(Exception e)
         {
@@ -99,9 +101,12 @@ namespace CodexTemp
         internal static Catalog Load(Page mode, string[] extras, CancellationToken stop,Action<string> progress)
         {
             var data=new Catalog();
+            Places.CheckFolders(Places.Store);
+            var checkedTurns=Alpha.Inspect(data,mode,stop,progress);
             if (mode==Page.History) { Audit.Read(data,stop); return data; }
             var names=new Names(data.Warnings);
             data.ReadRecords(names,mode,stop,progress);
+            if(mode==Page.Current)Alpha.Missing(data,names,checkedTurns);
             if (mode==Page.Legacy)
             {
                 var scanner=new LegacyScan(data,names,stop,progress);
