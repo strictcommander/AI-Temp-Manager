@@ -170,14 +170,15 @@ namespace CodexTemp
         internal readonly Stamp Data;
         internal readonly string PathName;
         internal enum Mode { Probe, Permanent, Recycle }
-        internal FileGuard(string input, Mode mode, Stamp expected)
+        internal FileGuard(string input, Mode mode, Stamp expected) : this(input, mode, expected, null) { }
+        FileGuard(string input, Mode mode, Stamp expected, FileAttributes? listed)
         {
             PathName = Places.Clean(input);
             string protectedReason = Places.Policy(PathName,false);
             if (protectedReason != null) throw new InvalidDataException(protectedReason);
-            Places.CheckFolders(Path.GetDirectoryName(PathName));
-            FileAttributes a = File.GetAttributes(PathName);
-            CheckAttributes(a);
+            // 枚举阶段父级已逐层检查。实际操作时重新从盘根检查，不复用枚举结果。
+            if (!listed.HasValue) Places.CheckFolders(Path.GetDirectoryName(PathName));
+            CheckAttributes(listed ?? File.GetAttributes(PathName));
             // 独占读取可识别正在使用的文件，回收阶段允许系统外壳重命名。
             uint access = 0x80000000u | (mode == Mode.Permanent ? 0x10000u : 0u);
             uint share = mode == Mode.Recycle ? 5u : 0u;
@@ -207,7 +208,7 @@ namespace CodexTemp
             CheckAttributes((FileAttributes)b.Attr);
             if (s.Directory != 0 || s.Pending != 0 || s.Links != 1 || info.Links != 1)
                 throw new InvalidDataException("硬链接、目录或待删除文件受保护");
-            StringBuilder sb = new StringBuilder(32768);
+            StringBuilder sb = new StringBuilder(Math.Max(512, PathName.Length+16));
             uint n=GetFinalPathNameByHandle(Handle,sb,(uint)sb.Capacity,0);
             if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             if (n >= sb.Capacity || !Places.Compare.Equals(sb.ToString(),@"\\?\" + PathName))
@@ -220,6 +221,10 @@ namespace CodexTemp
         internal static Stamp Inspect(string path)
         {
             using (FileGuard guard = new FileGuard(path,Mode.Probe,null)) return guard.Data;
+        }
+        internal static Stamp InspectListed(string path,FileAttributes attributes)
+        {
+            using (FileGuard guard = new FileGuard(path,Mode.Probe,null,attributes)) return guard.Data;
         }
         public void Dispose() { Handle.Dispose(); }
     }
