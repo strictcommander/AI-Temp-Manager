@@ -1,0 +1,108 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="使用说明" Width="766" Height="728"
+ MinWidth="520" MinHeight="425" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+ Background="#F3F6FB" Foreground="{StaticResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI"
+ FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style x:Key="Topic" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style x:Key="Body" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineHeight" Value="22"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#405475"/>
+    </Style>
+    <Style x:Key="Section" TargetType="Border" BasedOn="{StaticResource Card}">
+      <Setter Property="Padding" Value="18,14"/>
+      <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="22,3,0,0">
+      <StackPanel Orientation="Horizontal">
+        <RadioButton x:Name="UsageTab" GroupName="Help" IsChecked="True" Style="{StaticResource Tab}" Content="规范Alpha怎么用"/>
+        <RadioButton x:Name="CleanupTab" GroupName="Help" Style="{StaticResource Tab}" Content="清理与安全"/>
+      </StackPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="22,10">
+      <DockPanel>
+        <Button x:Name="CloseHelp" DockPanel.Dock="Right" Content="关闭" IsCancel="True" Width="88" Margin="12,0,0,0"/>
+        <TextBlock x:Name="Notice" Style="{StaticResource Hint}" Foreground="#00735A"/>
+      </DockPanel>
+    </Border>
+    <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,16,20,4">
+      <Grid>
+        <StackPanel x:Name="Usage">
+          <Border Style="{StaticResource Section}" Background="#E9F0FF" BorderBrush="#CDDCFB">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="配置一次，以后照常提问" Foreground="#174699"/>
+              <TextBlock Style="{StaticResource Body}" Text="先在“设置”里保存记录目录。点“复制规范Alpha”，把规则粘贴到指定的工作规范文件并保存。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="下载助手会问“是否把规范Alpha写入工作规范中？”你也可以同意它代写。保存后新开对话，无需每轮重复提醒。"/>
+            </StackPanel>
+          </Border>
+          <TextBlock Style="{StaticResource Topic}" Margin="1,1,0,9" Text="可以直接发给 Codex 的话"/>
+          <Border Style="{StaticResource Card}" Padding="16,2">
+            <ItemsControl x:Name="Examples">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <DockPanel Margin="0,10">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#2457C8"
+                            AutomationProperties.Name="{Binding Label, StringFormat=复制{0}}" Margin="14,0,0,0" Padding="9,3">
+                      <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Glyph}" Width="14" Height="14" Data="M7 7 H19 V20 H7 Z M4 15 H2 V2 H14 V4"/>
+                        <TextBlock Text="复制" Margin="6,0,0,0"/>
+                      </StackPanel>
+                    </Button>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                      <TextBlock Text="{Binding Prompt}" Style="{StaticResource Body}"/>
+                    </StackPanel>
+                  </DockPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+          <Border Style="{StaticResource Section}" Margin="0,12,0,10">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="怎么确认登记成功"/>
+              <TextBlock Style="{StaticResource Body}" Text="等回复正常结束后按 F5。打开“记录目录”下的“记录”，按对话和轮次查找清单。确认没有临时文件时，清单里的 Files 是 []，这一轮会在日常列表中隐藏。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="有临时文件时，在“日常清理”展开项目、对话和轮次。若“查看提示”显示未核实，请补查该轮。仅登记不会删除文件。"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel x:Name="Cleanup" Visibility="Collapsed">
+          <Border Style="{StaticResource Section}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="日常清理"/>
+              <TextBlock Style="{StaticResource Body}" Text="点箭头展开，选中文件可看完整路径。已处理的文件和空分组会隐藏，原编号保留。按 F5 刷新。未核实和暂时无法处理的记录可在“查看提示”中查询。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="勾选上级会选中当前筛选范围内可操作的子项。改变搜索条件、切换页面或刷新都会清空选择。"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Section}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="历史排查"/>
+              <TextBlock Style="{StaticResource Body}" Foreground="#925215" Text="设置规范alpha之前的对话不保证找到全部临时文件。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="检查旧工作区、已知项目的 work、tmp、temp、CodexTemp、Codex临时文件等目录及系统临时目录中的特定子目录。“指定目录”可添加本次排查范围。请逐项核实来源和用途。"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Section}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="确认前先核对和备份"/>
+              <TextBlock Style="{StaticResource Body}" Text="请保留原件、源码、交付物、依赖和仍在使用的文件。移入回收站后仍占用空间，永久删除无法从回收站恢复。“删除历史”只保存操作结果。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="确认删除即表示由你自行承担操作及其后果。程序会跳过已变动或无法核实的文件，但无法判断它们对你是否仍有用。"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Section}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="当前记录目录"/>
+              <TextBlock x:Name="StorePath" Style="{StaticResource Body}"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

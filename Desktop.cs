@@ -67,15 +67,7 @@ namespace CodexTemp
             };
             Btn("Folder").Click+=delegate{OpenFolder(Places.Store);};
             Btn("AddFolder").Click+=delegate{AddScope();};
-            Btn("Guide").Click+=delegate
-            {
-                Note("使用说明","日常清理\n只显示仍可清理的文件，保留原轮次编号。已处理的文件和空分组自动隐藏。未核实的轮次和暂时无法处理的文件可在“查看提示”中查看。按 F5 刷新。\n\n"+
-                 "历史排查\n检查旧对话 work、已知项目下的 work、tmp、temp、CodexTemp、Codex临时文件及本机临时位置中的 codex-* 目录。可指定其他临时子目录，本次关闭后不保留。它们都需要你核实来源。\n\n"+
-                 "勾选与清理\n点箭头展开，勾选上级会选中可操作的子项。搜索只作用于匹配项，改变搜索条件、切换页面或刷新都会清空选择。\n\n"+
-                 "点选文件可看完整路径。删除前会核对文件身份、时间、大小和占用情况，跳过有变化或无法确认的文件。移入回收站不会立即释放空间。\n\n"+
-                 "规范Alpha\n打开“设置”选择记录目录，复制规则到界面显示的全局规则文件中。登记不授权删除。确认删除前务必备份，所选文件与操作后果由使用者自行负责。\n\n"+
-                 "当前记录目录\n"+Places.Store);
-            };
+            Btn("Guide").Click+=delegate{new Guide(Window).Window.ShowDialog();};
             Btn("Warnings").Click+=delegate{if(Data!=null)Note("需要核实的记录",String.Join("\n\n",Data.Warnings));};
             Btn("Copy").Click+=delegate
             {

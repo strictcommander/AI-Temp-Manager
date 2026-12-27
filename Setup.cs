@@ -37,10 +37,10 @@ namespace CodexTemp
             save=Get<Button>("Save");
             copy=Get<Button>("CopyRule");
             if(parent!=null)finish.Content="完成";
-            Get<TextBlock>("Version").Text="Codex 临时文件管理器   v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+            Get<TextBlock>("Version").Text="v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+            Get<Button>("HowTo").Click+=delegate{new Guide(Window).Window.ShowDialog();};
             var rules=Get<TextBox>("RulePath");
-            string specific=Path.Combine(Places.Codex,"AGENTS.override.md");
-            rules.Text=File.Exists(specific) && new FileInfo(specific).Length>0 ? specific : Path.Combine(Places.Codex,"AGENTS.md");
+            rules.Text=RulePath;
             rules.ToolTip=rules.Text;
             location.Text=proposed ?? Places.Store ?? Storage.Suggested ?? "";
             location.TextChanged+=delegate{Update();};
@@ -59,7 +59,8 @@ namespace CodexTemp
                 try
                 {
                     Storage.RequireCurrent();
-                    Clipboard.SetText(Rule(Assembly.GetExecutingAssembly().Location));
+                    rules.Text=RulePath;rules.ToolTip=rules.Text;
+                    Clipboard.SetText(CurrentRule());
                     Message(ruleHint,"已复制。请粘贴到上面的文件中。已有规范Alpha时只更新该段。",false);
                 }
                 catch(Exception ex){Message(ruleHint,"无法复制。"+ex.GetBaseException().Message,true);}
@@ -103,13 +104,23 @@ namespace CodexTemp
                 finally{owner.ReleaseHandle();}
             }
         }
-        // 只复制文字，不直接修改使用者的规则；PowerShell 单引号需成对转义。
+        internal static string RulePath
+        {
+            get
+            {
+                string specific=Path.Combine(Places.Codex,"AGENTS.override.md");
+                return File.Exists(specific) && new FileInfo(specific).Length>0 ? specific : Path.Combine(Places.Codex,"AGENTS.md");
+            }
+        }
+        internal static string CurrentRule(){return Rule(Assembly.GetExecutingAssembly().Location);}
+        // 只复制文字，不直接修改使用者的规则。PowerShell 单引号需成对转义。
         internal static string Rule(string exe)
         {
             string quoted=Places.Clean(exe).Replace("'","''");
             return String.Join("\r\n",new[]{
                 "### 规范Alpha（临时文件记录与整理）",
-                "- 适用于所有项目和对话。按“项目 → 对话 → 轮次 → 文件”归档。用户要求按规范Alpha整理时，只登记和排查，不自动删除。删除由用户在管理器中勾选并确认。",
+                "- 适用于所有项目和对话，每轮都执行，用户无需重复提醒。按“项目 → 对话 → 轮次 → 文件”归档。",
+                "- 用户说“依照规范Alpha执行”时核实并登记本轮。说“按规范Alpha整理”时按指定范围排查漏记，只补登可核实的轮次，说明未核实项。两者均不授权删除。删除由用户在管理器中勾选并确认。",
                 "- 各对话独立从 1 连续编号。只有同一轮次 ID 的用户请求从开始到正常完成才计数。取消、中断、失败、未完成、进度消息和工具调用均不另计。",
                 "- 每轮最终回复前核实本轮新建且已可清理的临时文件。只登记能确认用途的绝对路径。保护原件、源码、交付物、存档、依赖和仍在使用的文件。",
                 "- 每轮调用一次登记器，纯问答也登记。使用本机管理器中选定的记录目录，先在 PowerShell 设置登记器路径。",
