@@ -52,7 +52,8 @@ namespace CodexTemp
             ProtectedRoots=SystemRoots.Concat(new[]{LegacyStore,path}).Concat(previous).Distinct(Compare).ToArray();
         }
         static readonly HashSet<string> PrivateFolders = new HashSet<string>(new[] {
-            ".git",".svn",".hg",".codex",".ssh",".gnupg",".aws",".azure",".kube","$Recycle.Bin",
+            ".claude",".cursor",".workbuddy",".codebuddy",".dsh",".dsh-beta",".opencode",".trae",".trae-cn",".gemini",
+            ".antigravity",".antigravity-ide",".agents",".git",".svn",".hg",".codex",".ssh",".gnupg",".aws",".azure",".kube","$Recycle.Bin",
             "System Volume Information","Windows","Program Files","Program Files (x86)","ProgramData",
             "WindowsApps","Windows.old","Recovery","PerfLogs","node_modules","site-packages",".venv",
             "venv",".vscode",".idea","outputs","deliverables","input","inputs","raw","originals",
@@ -106,6 +107,8 @@ namespace CodexTemp
             if (folder) return null;
             string name = pieces[pieces.Length-1];
             if (pieces.Length < 2 || name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) ||
+                Compare.Equals(name,"CLAUDE.md") || Compare.Equals(name,"GEMINI.md") ||
+                Compare.Equals(name,"prompt-inject.md") || Compare.Equals(name,"hooks.json") ||
                 Compare.Equals(name,"AGENTS.md") || Compare.Equals(name,"desktop.ini") ||
                 Compare.Equals(name,".git") || Compare.Equals(name,".gitignore") || Compare.Equals(name,".gitattributes") ||
                 Compare.Equals(name,".npmrc") || Compare.Equals(name,".netrc") || Compare.Equals(name,"id_rsa") ||

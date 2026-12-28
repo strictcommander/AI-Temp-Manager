@@ -12,6 +12,7 @@ namespace CodexTemp
     internal enum Page { Current, Legacy, History }
     internal sealed class Entry
     {
+        internal string Harness=Platforms.Codex;
         internal string PathName, Purpose, Status, Note;
         internal bool CanSelect, Selected, Legacy;
         internal Stamp Stamp;
@@ -62,6 +63,7 @@ namespace CodexTemp
     }
     internal sealed class Group
     {
+        internal string Harness=Platforms.Codex;
         internal string Project, ThreadKey, Title, TurnKey, Label, Detail, Location;
         internal int Number;
         internal bool Unknown;
@@ -69,7 +71,8 @@ namespace CodexTemp
         internal List<Entry> Files=new List<Entry>();
         internal void Add(Entry file)
         {
-            file.Context=Project+"  ›  "+Title+"  ›  "+Label;
+            file.Harness=Harness;
+            file.Context=Platforms.Get(Harness).Name+"  ›  "+Project+"  ›  "+Title+"  ›  "+Label;
             Files.Add(file);
         }
     }
@@ -79,6 +82,9 @@ namespace CodexTemp
         internal readonly List<string> Warnings=new List<string>();
         internal readonly HashSet<string> Known=new HashSet<string>(Places.Compare);
         internal readonly HashSet<string> Ids=new HashSet<string>(Places.Compare);
+        internal string[] Clients={Platforms.Codex};
+        internal bool Combined {get{return Clients.Length>1;}}
+        internal bool Includes(string id){return Clients.Contains(id);}
         internal int SkippedDirectories;
         internal int ScannedRoots;
         internal int HiddenRegistered;
@@ -98,24 +104,56 @@ namespace CodexTemp
             return FileProblem(e) || e is InvalidOperationException || e is FormatException || e is OverflowException;
         }
 
-        internal static Catalog Load(Page mode, string[] extras, CancellationToken stop,Action<string> progress)
+        internal static Catalog Load(Page mode,string[] extras,CancellationToken stop,Action<string> progress,params string[] clients)
         {
-            var data=new Catalog();
+            var data=new Catalog{Clients=clients.Distinct().ToArray()};
             Storage.RequireCurrent();
-            var checkedTurns=Alpha.Inspect(data,mode,stop,progress);
-            if (mode==Page.History) { Audit.Read(data,stop); return data; }
-            var names=new Names(data.Warnings);
-            data.ReadRecords(names,mode,stop,progress,checkedTurns);
+            if(clients.Length==0)return data;
+            if(mode==Page.History){Audit.Read(data,stop);return data;}
+            var records=new List<Record>();
+            Names names=null;
+            List<Alpha.Observed> checkedTurns=null;
+            if(data.Includes(Platforms.Codex))
+            {
+                checkedTurns=Alpha.Inspect(data,mode,stop,progress);
+                names=new Names(data.Warnings);
+                data.ReadRecords(records,stop,checkedTurns);
+            }
+            foreach(string id in data.Clients.Where(s=>s!=Platforms.Codex))
+            {
+                stop.ThrowIfCancellationRequested();
+                progress("正在核对 "+Platforms.Get(id).Name+" 的记录");
+                Bridge.Inspect(id,data,mode,stop);
+                foreach(string dir in Bridge.Subdirs(Bridge.Root(id,"记录")))
+                foreach(string file in Bridge.FilesIn(dir,"*.json"))
+                {
+                    stop.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var r=Json.Read<Record>(file);
+                        if(r==null || r.Schema!=3 || r.Harness!=id)throw new InvalidDataException("平台标识不一致。");
+                        r.Validate(file);records.Add(r);
+                    }
+                    catch(Exception ex){if(!ReadProblem(ex))throw;data.Warnings.Add(file+"  "+ex.Message);}
+                }
+            }
+            data.Populate(names,records,mode,stop,progress);
             if(mode==Page.Current)
             {
-                // 先用全量记录核对轮次，再生成列表。隐藏的空轮次仍算作已登记。
-                Alpha.Missing(data,names,checkedTurns);
+                if(checkedTurns!=null)Alpha.Missing(data,names,checkedTurns);
                 data.ShowPending();
             }
-            if (mode==Page.Legacy)
+            if(mode==Page.Legacy)
             {
                 var scanner=new LegacyScan(data,names,stop,progress);
-                scanner.Visit(extras);
+                if(data.Includes(Platforms.Codex))scanner.Visit(new string[0]);
+                foreach(string id in data.Clients.Where(c=>c!=Platforms.Codex))
+                    scanner.VisitOther(id,records.Where(r=>r.Harness==id).Select(r=>r.Workspace));
+                if(extras.Length>0)
+                {
+                    if(clients.Length!=1)throw new InvalidDataException("请先选择手动排查目录所属的平台。");
+                    scanner.VisitExtra(clients[0],extras);
+                }
             }
             return data;
         }
@@ -132,12 +170,11 @@ namespace CodexTemp
             }
             Groups.RemoveAll(g=>g.Files.Count==0);
         }
-        void ReadRecords(Names names,Page mode,CancellationToken stop,Action<string> progress,List<Alpha.Observed> observed)
+        void ReadRecords(List<Record> records,CancellationToken stop,List<Alpha.Observed> observed)
         {
             if (!Directory.Exists(Places.Records))
                 throw new DirectoryNotFoundException("固定记录目录不存在："+Places.Records);
             Places.CheckFolders(Places.Records);
-            var records=new List<Record>();
             foreach(string folder in Directory.EnumerateDirectories(Places.Records))
             {
                 stop.ThrowIfCancellationRequested();
@@ -170,6 +207,9 @@ namespace CodexTemp
                     }
                 }
             }
+        }
+        void Populate(Names names,List<Record> records,Page mode,CancellationToken stop,Action<string> progress)
+        {
             RecordCount=records.Count;
             var completed=new Dictionary<string,LogLine>(Places.Compare);
             if(mode==Page.Current)Audit.Read(this,stop,completed);
@@ -178,7 +218,8 @@ namespace CodexTemp
             {
                 var time=DateTimeOffset.Parse(r.Started,CultureInfo.InvariantCulture).ToLocalTime();
                 var recorded=DateTimeOffset.Parse(r.Recorded,CultureInfo.InvariantCulture);
-                var group=new Group {Project=r.Project,ThreadKey=r.ThreadId,Title=names.Title(r.ThreadId,r.Title),
+                string id=r.Harness??Platforms.Codex;
+                var group=new Group {Harness=id,Project=r.Project,ThreadKey=r.ThreadId,Title=id==Platforms.Codex?names.Title(r.ThreadId,r.Title):r.Title,
                     TurnKey=r.TurnId,Number=r.Number,Time=time,Label="第 "+r.Number+" 轮    "+time.ToString("yyyy-MM-dd  HH:mm"), Detail=r.Workspace,Location=r.Workspace};
                 foreach(var f in r.Files)
                 {
@@ -209,6 +250,7 @@ namespace CodexTemp
         readonly HashSet<string> walked=new HashSet<string>(Places.Compare);
         readonly HashSet<string> idSeen=new HashSet<string>(Places.Compare);
         int files;
+        string harness=Platforms.Codex;
         internal LegacyScan(Catalog data,Names map,CancellationToken cancellation,Action<string> report)
         {output=data; names=map; stop=cancellation;progress=report;}
         void Problem(string path,Exception ex)
@@ -314,6 +356,34 @@ namespace CodexTemp
                     Scan(dir,"系统临时目录",dir,"未匹配对话 · "+leaf,DateTimeOffset.MinValue,"Codex 命名目录，来源待核实");
                 }
             }
+            VisitExtra(Platforms.Codex,extras);
+        }
+        internal void VisitOther(string id,IEnumerable<string> workspaces)
+        {
+            harness=id;
+            var client=Platforms.Get(id);
+            progress("正在排查 "+client.Name+" 的临时目录");
+            var roots=Places.FixedRoots();
+            var places=roots.Concat(roots.Select(d=>Path.Combine(d,"Temp"))).Concat(new[]{Path.GetTempPath().TrimEnd('\\')});
+            var folders=new[]{client.TempName+"Temp",client.TempName+"临时文件"};
+            foreach(string root in places.Distinct(Places.Compare))
+            foreach(string part in folders)
+            {
+                var dir=Path.Combine(root,part);
+                if(Directory.Exists(dir))Scan(dir,"独立临时目录",dir,dir,DateTimeOffset.MinValue,"平台专用临时目录，文件来源待核实");
+            }
+            foreach(string workspace in workspaces.Distinct(Places.Compare))
+            foreach(string part in folders.Concat(new[]{"work","tmp","temp"}))
+            {
+                stop.ThrowIfCancellationRequested();
+                var dir=Path.Combine(workspace,part);
+                if(Directory.Exists(dir))Scan(dir,Path.GetFileName(workspace),dir,"未匹配对话 · "+part,DateTimeOffset.MinValue,
+                    "工作区可能由多个平台共用，文件来源待核实");
+            }
+        }
+        internal void VisitExtra(string id,string[] extras)
+        {
+            harness=id;
             foreach(string dir in extras)
             {
                 try
@@ -343,7 +413,7 @@ namespace CodexTemp
                     try
                     {
                         Places.CheckFolders(dir);
-                        var group=new Group {Project=project,ThreadKey=thread,Title=title,TurnKey=dir,Time=day,
+                        var group=new Group {Harness=harness,Project=project,ThreadKey=thread,Title=title,TurnKey=dir,Time=day,
                             Label="轮次未记录  ·  "+(dir==root ? Path.GetFileName(root) : dir.Substring(root.Length+1)),Detail=dir,Location=root};
                         var listed=new List<FileInfo>();
                         foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos())

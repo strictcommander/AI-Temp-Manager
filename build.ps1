@@ -70,9 +70,9 @@ try {
 $refs = @('System.dll','System.Core.dll','System.Web.Extensions.dll','System.Xaml.dll','System.Windows.Forms.dll',
     'System.Drawing.dll','WPF\WindowsBase.dll','WPF\PresentationFramework.dll','WPF\PresentationCore.dll') |
     ForEach-Object { '/reference:'+(Join-Path $compilerDir $_) }
-$resources = @('Theme.xaml','Main.xaml','Review.xaml','Setup.xaml','Guide.xaml') | ForEach-Object { '/resource:'+(Join-Path $PSScriptRoot $_)+','+$_ }
+$resources = @('Theme.xaml','Main.xaml','Review.xaml','Setup.xaml','Guide.xaml','DshRead.js','OpenCode.js') | ForEach-Object { '/resource:'+(Join-Path $PSScriptRoot $_)+','+$_ }
 $sources = @('Files.cs','Records.cs','Timeline.cs','Alpha.cs','Catalog.cs','Removal.cs','Audit.cs','Tree.cs',
-    'Storage.cs','Setup.cs','Guide.cs','Desktop.cs','Review.cs','Program.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+    'Platforms.cs','Bridge.cs','Dsh.cs','Hooks.cs','Integration.cs','Storage.cs','Setup.cs','Guide.cs','Desktop.cs','Review.cs','Program.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 $manifest=Join-Path $PSScriptRoot 'app.manifest'
 & $compiler /nologo /target:winexe /platform:x64 /debug- /optimize+ /warnaserror+ /codepage:65001 /main:CodexTemp.Program "/win32icon:$iconPath" "/win32manifest:$manifest" "/out:$OutFile" @refs @resources @sources
 if ($LASTEXITCODE -ne 0) {throw '编译失败。'}

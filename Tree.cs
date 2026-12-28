@@ -25,7 +25,8 @@ namespace CodexTemp
         public string Detail {get; internal set;}
         public string PathName {get; internal set;}
         public string Hint {get; internal set;}
-        public Thickness Indent {get {return new Thickness(8+Level*22,0,0,0);}}
+        public Thickness Indent {get {return new Thickness(8+(Level+(PageDepth?1:0))*22,0,0,0);}}
+        internal bool PageDepth;
         public bool Enabled {get{return Available>0;}}
         public bool? Mark {get {return Chosen==0 ? (bool?)false : Chosen==Available ? (bool?)true : null;}}
         public Visibility ExpandVisibility {get{return Children.Count==0 ? Visibility.Hidden : Visibility.Visible;}}
@@ -142,25 +143,39 @@ namespace CodexTemp
             bool filter=query.Length>0;
             foreach(Group g in catalog.Groups)
             {
-                bool all=!filter || Match(g.Project,query) || Match(g.Title,query) ||
+                string client=Platforms.Get(g.Harness).Name;
+                bool all=!filter || Match(client,query) || Match(g.Project,query) || Match(g.Title,query) ||
                     Match(g.Label,query) || Match(g.Detail,query);
                 var entries=all ? g.Files : g.Files.Where(f=>Match(f.PathName,query) ||
                     Match(f.Purpose,query) || Match(f.Status,query)).ToList();
                 if(!all && entries.Count==0) continue;
-                string projectKey="p|"+g.Project;
-                string threadKey=projectKey+"|c|"+g.ThreadKey;
-                string turnKey=threadKey+"|t|"+g.TurnKey;
+                string head="h|"+g.Harness;
+                string projectKey=head+"|p|"+Json.Encode(g.Project);
+                bool external=page==Page.Current && g.Harness!=Platforms.Codex;
+                string threadKey=projectKey+"|c|"+(external?Bridge.Key(g.ThreadKey):g.ThreadKey);
+                string turnKey=threadKey+"|t|"+(external?Bridge.Key(g.TurnKey):g.TurnKey);
                 Row project,thread,turn;
                 if(!Branches.TryGetValue(projectKey,out project))
                 {
                     project=new Row {Key=projectKey,Label=g.Project,Detail=g.Project,Hint=g.Project,Level=0,PageType=page};
-                    Branches.Add(projectKey,project);Roots.Add(project);
+                    Branches.Add(projectKey,project);
+                    if(catalog.Combined)
+                    {
+                        Row platform;
+                        if(!Branches.TryGetValue(head,out platform))
+                        {
+                            platform=new Row{Key=head,Label=client,Detail=client,Hint=client,Level=-1,PageType=page};
+                            Branches.Add(head,platform);Roots.Add(platform);
+                        }
+                        platform.Add(project);
+                    }
+                    else Roots.Add(project);
                 }
                 if(!Branches.TryGetValue(threadKey,out thread))
                 {
                     string location=page==Page.History ? null : g.Location;
                     string description=g.Title+(String.IsNullOrWhiteSpace(location)?"":"\n"+location)+
-                        (Json.GuidText(g.ThreadKey)?"\n对话 ID  "+g.ThreadKey:"");
+                        (external || Json.GuidText(g.ThreadKey)?"\n对话 ID  "+g.ThreadKey:"");
                     thread=new Row{Key=threadKey,Label=g.Title,Hint=description,Detail=g.Title,PathName=location,Level=1,PageType=page};
                     Branches.Add(threadKey,thread);project.Add(thread);
                 }
@@ -175,7 +190,7 @@ namespace CodexTemp
                     Files.Add(entry);
                     turn.Add(new Row {Key=turnKey+"|f|"+entry.PathName,Label=Path.GetFileName(entry.PathName),
                         PathName=entry.PathName,Detail=entry.Note,Hint=entry.PathName+"\n"+entry.Note,
-                        Level=3,PageType=page,FileItem=entry});
+                        Level=3,PageDepth=catalog.Combined,PageType=page,FileItem=entry});
                 }
             }
             foreach(var root in Roots)root.Update(bySize);
@@ -187,9 +202,10 @@ namespace CodexTemp
             });
             foreach(Row n in Branches.Values)
             {
+                n.PageDepth=catalog.Combined;
                 Row old;
                 if(previous!=null && previous.Branches.TryGetValue(n.Key,out old)) n.Expanded=old.Expanded;
-                else if(filter) n.Expanded=true;
+                else if(filter || n.Level<0) n.Expanded=true;
                 else if(page==Page.Current) n.Expanded= n.Level==0 || (n.Level==1 && Branches.Count<120) ||
                     (n.Level==2 && Files.Count<=8);
                 else if(page==Page.History) n.Expanded=n.Level<2 && Branches.Count<=100;

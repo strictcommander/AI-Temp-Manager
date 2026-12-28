@@ -14,13 +14,13 @@ namespace CodexTemp
     // 缺省没有删除方式。文件清单在核对窗口打开之前冻结。
     internal sealed class Choice
     {
-        internal readonly string FilePath, Purpose, Origin;
+        internal readonly string FilePath, Purpose, Origin, Harness;
         internal readonly Stamp Stamp;
         internal readonly bool NeedsReview;
         internal Choice(Entry f)
         {
             if (!f.CanSelect || !f.Selected || f.Stamp==null) throw new InvalidOperationException("清单含未勾选或受保护的文件。");
-            FilePath=Places.Clean(f.PathName); Purpose=f.Purpose; Origin=f.Context; Stamp=f.Stamp; NeedsReview=f.Legacy;
+            FilePath=Places.Clean(f.PathName); Purpose=f.Purpose; Origin=f.Context; Harness=f.Harness; Stamp=f.Stamp; NeedsReview=f.Legacy;
         }
     }
     internal sealed class Request

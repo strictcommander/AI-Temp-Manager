@@ -24,7 +24,7 @@ namespace CodexTemp
             if(!Json.GuidText(thread) || !Json.GuidText(turn)) throw new InvalidDataException("对话或轮次编号错误。");
             return Path.Combine(pending?Places.Staging:Places.Records,thread,turn+(pending?".pending":".json"));
         }
-        static T Locked<T>(string thread,Func<T> work)
+        internal static T Locked<T>(string thread,Func<T> work)
         {
             using(var mutex=new Mutex(false,@"Local\CodexTempAlpha-"+thread.ToLowerInvariant()))
             {
@@ -82,8 +82,12 @@ namespace CodexTemp
         static void StartFollow(string thread,string turn)
         {
             if(!Json.GuidText(thread)||!Json.GuidText(turn))throw new InvalidDataException("轮次标识无效。");
+            Launch("settle "+thread+" "+turn);
+        }
+        internal static void Launch(string command)
+        {
             string app=Assembly.GetExecutingAssembly().Location;
-            var args=new StringBuilder("\""+app+"\" settle "+thread+" "+turn);
+            var args=new StringBuilder("\""+app+"\" "+command);
             var start=new Startup { Size=Marshal.SizeOf(typeof(Startup)),Flags=1,Show=0 };
             Child child;
             if(!CreateProcess(app,args,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Places.Store,ref start,out child))
@@ -107,18 +111,27 @@ namespace CodexTemp
                     throw new InvalidDataException("暂存记录与实际开头不一致。");
                 r.Number=turn.Number;r.Completed=turn.Completed;
                 r.Validate(final);
-                Places.MakeStore(Path.GetDirectoryName(final));
-                byte[] body=Json.Utf8.GetBytes(Json.Encode(r));
-                if(body.Length>67108864) throw new InvalidDataException("完成记录过大。");
-                using(var f=new FileStream(pending,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
-                {
-                    FileGuard.RequireSinglePlainFile(f.SafeFileHandle,pending);
-                    f.Write(body,0,body.Length);f.SetLength(body.Length);f.Flush(true);
-                }
-                var check=Json.Read<Record>(pending);check.Validate(final);
-                if(check.Number!=turn.Number || check.Files.Count!=r.Files.Count) throw new InvalidDataException("归档回读失败。");
-                File.Move(pending,final);return true;
+                Publish(pending,final,r);
+                return true;
             });
+        }
+        internal static void Publish(string pending,string final,Record r)
+        {
+            Places.MakeStore(Path.GetDirectoryName(final));
+            WriteDraft(pending,r);
+            var check=Json.Read<Record>(pending);check.Validate(final);
+            if(check.Number!=r.Number || check.Files.Count!=r.Files.Count) throw new InvalidDataException("归档回读失败。");
+            File.Move(pending,final);
+        }
+        internal static void WriteDraft(string pending,Record r)
+        {
+            byte[] body=Json.Utf8.GetBytes(Json.Encode(r));
+            if(body.Length>67108864) throw new InvalidDataException("完成记录过大。");
+            using(var f=new FileStream(pending,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            {
+                FileGuard.RequireSinglePlainFile(f.SafeFileHandle,pending);
+                f.Write(body,0,body.Length);f.SetLength(body.Length);f.Flush(true);
+            }
         }
 
         // 启动后只等这一轮，不建立自启动服务。程序退出或重启后由刷新继续核实。
@@ -247,11 +260,11 @@ namespace CodexTemp
         internal static void Missing(Catalog data,Names names,List<Observed> seen)
         {
             DateTimeOffset since=DateTimeOffset.Parse(Json.Read<Activation>(Path.Combine(Places.Store,"启用.json")).Start,CultureInfo.InvariantCulture);
-            var existing=new HashSet<string>(data.Groups.Select(g=>g.ThreadKey+"|"+g.TurnKey),Places.Compare);
+            var existing=new HashSet<string>(data.Groups.Where(g=>g.Harness==Platforms.Codex).Select(g=>g.ThreadKey+"|"+g.TurnKey),Places.Compare);
             foreach(var observation in seen)
             {
                 Session s=observation.Session;
-                var covered=data.Groups.Where(g=>Places.Compare.Equals(g.ThreadKey,s.Id)).ToArray();
+                var covered=data.Groups.Where(g=>g.Harness==Platforms.Codex && Places.Compare.Equals(g.ThreadKey,s.Id)).ToArray();
                 foreach(Turn t in observation.Timeline.Complete)
                 {
                     if(existing.Contains(s.Id+"|"+t.Id))continue;

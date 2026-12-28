@@ -30,7 +30,7 @@
       </ListBox>
     </Border>
     <StackPanel Grid.Row="3" Margin="0,14,0,8">
-      <CheckBox x:Name="Reviewed" Content="我已逐项核实，所选历史文件均由 Codex 生成且不再需要" Foreground="#824909" Margin="0,0,0,14" VerticalContentAlignment="Center"/>
+      <CheckBox x:Name="Reviewed" Content="我已逐项核实，所选文件确为不再需要的临时文件" Foreground="#824909" Margin="0,0,0,14" VerticalContentAlignment="Center"/>
       <StackPanel Orientation="Horizontal">
         <RadioButton x:Name="Recycle" Content="移入回收站" GroupName="Disposition" Margin="0,0,32,0" VerticalContentAlignment="Center"/>
         <RadioButton x:Name="Permanent" Content="永久删除" GroupName="Disposition" Foreground="#AE2234" VerticalContentAlignment="Center"/>

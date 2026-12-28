@@ -22,6 +22,8 @@ namespace CodexTemp
         readonly TextBox search;
         readonly DispatcherTimer debounce;
         readonly List<string> extras=new List<string>();
+        internal List<Installed> Installed {get;private set;}
+        internal string SelectedClient {get;private set;}
         internal Catalog Data {get;private set;}
         internal Tree Model {get;private set;}
         internal Page Mode {get;private set;}
@@ -39,6 +41,7 @@ namespace CodexTemp
         }
         internal Desktop(bool auto=true)
         {
+            SelectedClient=Platforms.All;
             Window=Ui.Load<Window>("Main.xaml");Ui.Fit(Window);
             rows=Get<ListBox>("Rows");search=Get<TextBox>("Search");
             debounce=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(210)};
@@ -59,7 +62,7 @@ namespace CodexTemp
             {
                 if(Busy)return;
                 string old=Places.Store;
-                new Setup(Window,null).Window.ShowDialog();
+                new Setup(Window,null,null,SelectedClient).Window.ShowDialog();
                 if(Places.Compare.Equals(old,Places.Store))return;
                 extras.Clear();search.Clear();Model=null;
                 if(Mode!=Page.Current)Get<RadioButton>("CurrentTab").IsChecked=true;
@@ -130,7 +133,39 @@ namespace CodexTemp
             Get<Grid>("Metrics").Margin=new Thickness(0,0,0,compact?9:16);
             Get<DockPanel>("ActionBar").Margin=new Thickness(0,compact?8:14,0,0);
             Get<Grid>("Tools").Margin=new Thickness(18,compact?6:11,15,compact?6:11);
-            Show("Updated",w>=980);Show("Metrics",h>=525);
+            Show("Updated",w>=1050);Show("Metrics",h>=650);
+            Show("PlatformInfo",w>=1010 && (Installed==null || Installed.Count<=6));
+        }
+        internal void DisplayClients(List<Installed> found)
+        {
+            Installed=found;
+            if(!found.Any(x=>x.Id==SelectedClient))
+            {
+                if(SelectedClient!=Platforms.All)extras.Clear();
+                SelectedClient=found.Count==1?found[0].Id:Platforms.All;
+            }
+            var bar=Get<WrapPanel>("Clients");bar.Children.Clear();
+            if(found.Count>1)ClientButton(bar,Platforms.All,"全部","查看全部已安装平台");
+            foreach(var x in found)ClientButton(bar,x.Id,x.Id=="dsh"?"DSH":x.Name,x.Name+"\n"+x.PathName);
+            Set("PlatformInfo",found.Count==0?"未检测到支持的平台":"已检测到 "+found.Count+" 个平台");
+            Set("TreeCaption",(SelectedClient==Platforms.All && found.Count>1?"平台  /  ":"")+
+                (Mode==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件"));
+            Show("AddFolder",Mode==Page.Legacy && SelectedClient!=Platforms.All);
+            Set("LegacyNotice","设置规范alpha之前的对话不保证找到全部临时文件。"+
+                (SelectedClient==Platforms.All?"选定一个平台后可指定其他临时目录。":"请逐项核实文件的来源和用途。"));
+            Layout();
+        }
+        void ClientButton(WrapPanel bar,string id,string name,string description)
+        {
+            var item=new RadioButton{Style=(Style)Window.FindResource("ClientChoice"),GroupName="Platform",
+                Content=name,Tag=id,IsChecked=id==SelectedClient,ToolTip=description};
+            item.Checked+=async delegate
+            {
+                if(Busy || id==SelectedClient)return;
+                SelectedClient=id;extras.Clear();sorted=false;
+                Model=null;search.Clear();await Reload(false);
+            };
+            bar.Children.Add(item);
         }
         static bool HasButton(DependencyObject element)
         {
@@ -208,7 +243,7 @@ namespace CodexTemp
         void Working(bool active,string label)
         {
             Busy=active;Show("Loading",active);Show("Empty",false);
-            Get<StackPanel>("Tabs").IsEnabled=Get<Grid>("Tools").IsEnabled=rows.IsEnabled=!active;
+            Get<WrapPanel>("Clients").IsEnabled=Get<StackPanel>("Tabs").IsEnabled=Get<Grid>("Tools").IsEnabled=rows.IsEnabled=!active;
             Btn("Configure").IsEnabled=Btn("Refresh").IsEnabled=Btn("AddFolder").IsEnabled=Btn("Warnings").IsEnabled=!active;
             if(active)
             {
@@ -219,7 +254,7 @@ namespace CodexTemp
             }
             else if(cancel!=null){cancel.Dispose();cancel=null;}
         }
-        internal async Task Reload()
+        internal async Task Reload(bool detect=true)
         {
             if(Busy)return;
             var active=Mode;
@@ -232,7 +267,6 @@ namespace CodexTemp
             Set("TreeCaption",active==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件");
             Set("ActionLabel",active==Page.Legacy?"核对所选":"删除所选");
             Btn("Remove").Style=(Style)Window.FindResource(active==Page.Legacy?"MainButton":"Danger");
-            var scopes=extras.ToArray();
             Working(true,active==Page.Legacy?"正在只读排查旧目录":"正在读取记录");
             Set("Selection",active==Page.History?"仅显示已确认过的操作":"尚未选择文件");
             Set("Detail",active==Page.Legacy?"历史文件需要核实来源和用途":"正在核对本机记录");
@@ -243,8 +277,14 @@ namespace CodexTemp
             try
             {
                 var loading=cancel;
+                var found=detect || Installed==null?await Task.Run(()=>Platforms.Detect(),token):Installed;
+                token.ThrowIfCancellationRequested();
+                if(closed)return;
+                DisplayClients(found);
+                string[] clients=found.Where(x=>SelectedClient==Platforms.All || SelectedClient==x.Id).Select(x=>x.Id).ToArray();
+                var scopes=extras.ToArray();
                 Data=await Task.Run(()=>Catalog.Load(active,scopes,token,s=>
-                    Window.Dispatcher.BeginInvoke(new Action(()=>{if(!closed && cancel==loading && !token.IsCancellationRequested)Set("ProgressText",s);}))),token);
+                    Window.Dispatcher.BeginInvoke(new Action(()=>{if(!closed && cancel==loading && !token.IsCancellationRequested)Set("ProgressText",s);})),clients),token);
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
                 Set("Updated","上次刷新  "+DateTime.Now.ToString("HH:mm:ss"));
@@ -285,7 +325,7 @@ namespace CodexTemp
             string text=unknown?"缺少清单":scope.Length.ToString("N0")+" 个文件";
             if(Mode==Page.Current)text+="   ·   待清理 "+Data.Groups.Count+" 轮";
             if(Mode==Page.Legacy)text+="   ·   "+Data.ScannedRoots+" 个排查目录";
-            if(log)text+="   ·   "+Data.Groups.Count+" 次操作";
+            if(log)text+="   ·   "+Data.Groups.Select(g=>g.ThreadKey).Distinct(Places.Compare).Count()+" 次操作";
             Set("SumNote",text);
             var system=Path.GetPathRoot(Environment.SystemDirectory).Substring(0,2);
             var other=Places.FixedRoots().Select(r=>r.Substring(0,2)).Concat(scope.Select(f=>f.Drive))
@@ -341,9 +381,9 @@ namespace CodexTemp
             Show("Empty",empty);
             if(empty)
             {
-                Set("EmptyTitle",query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
-                Set("EmptyNote",query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
-                    (Data.Warnings.Count>0?"点击“查看提示”了解详情。登记新文件后，点刷新即可查看。":"新的临时文件登记后，点击刷新即可查看。"):
+                Set("EmptyTitle",Data.Clients.Length==0?"本机未检测到支持的平台":query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
+                Set("EmptyNote",Data.Clients.Length==0?"安装或打开受支持的应用后，点刷新重新检测。":query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
+                    (Data.Warnings.Count>0?"点击“查看提示”了解详情。登记新文件后，点刷新即可查看。":"在设置中查看所选平台的规范和接入方法。登记后，点刷新查看。" ):
                     Mode==Page.Legacy?"可以在右上方指定其他临时目录。":"确认处理文件后，这里会显示逐项结果。");
             }
         }

@@ -9,3 +9,5 @@
 !AGENTS.md
 !README.md
 !*.csproj
+!DshRead.js
+!OpenCode.js

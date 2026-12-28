@@ -56,6 +56,7 @@ namespace CodexTemp
     public sealed class Record
     {
         public int Schema { get;set; }
+        public string Harness { get;set; }
         public string Project { get;set; }
         public string Workspace { get;set; }
         public string ThreadId { get;set; }
@@ -69,14 +70,21 @@ namespace CodexTemp
         internal void Validate(string path,bool pending=false)
         {
             DateTimeOffset d;
-            if (Schema!=2 || !Json.GuidText(ThreadId) || !Json.GuidText(TurnId) ||
+            bool native=Schema==2 && (Harness==null || Harness==Platforms.Codex);
+            if ((!native && (Schema!=3 || Harness==Platforms.Codex || String.IsNullOrEmpty(Harness))) ||
+                (native && (!Json.GuidText(ThreadId) || !Json.GuidText(TurnId))) ||
                 (!pending && (Number<1 || !DateTimeOffset.TryParse(Completed,out d))) ||
                 String.IsNullOrWhiteSpace(Title) || String.IsNullOrWhiteSpace(Project) || Files==null ||
                 !DateTimeOffset.TryParse(Started,out d) || !DateTimeOffset.TryParse(Recorded,out d) ||
-                !Places.Compare.Equals(path,Alpha.Name(ThreadId,TurnId,pending)))
+                !Places.Compare.Equals(path,native?Alpha.Name(ThreadId,TurnId,pending):Bridge.Name(Harness,ThreadId,TurnId,pending)))
                 throw new InvalidDataException("记录格式或轮次标识不正确。");
             Places.Clean(Workspace);
-            foreach (var f in Files)
+            ValidateFiles(Files);
+        }
+        internal static void ValidateFiles(List<RecordedFile> files)
+        {
+            if(files==null)throw new InvalidDataException("缺少文件清单。");
+            foreach (var f in files)
             {
                 if (f == null || f.Identity == null || String.IsNullOrWhiteSpace(f.Purpose) ||
                     String.IsNullOrWhiteSpace(f.Identity.Id) || f.Identity.Bytes<0 || f.Identity.Allocated<0 ||
@@ -268,7 +276,7 @@ namespace CodexTemp
         }
         internal static string Run(string[] args)
         {
-            string purpose=null, project=null, title=null, turn=null, thread=null; bool empty=false;
+            string purpose=null, project=null, title=null, turn=null, thread=null, harness=Platforms.Codex; bool empty=false;
             var files=new List<RecordedFile>();
             var seen=new HashSet<string>(Places.Compare);
             if (args.Length<2 || args[0]!="record") throw new ArgumentException("只支持 record --empty 或 record --purpose 用途 --file 绝对路径。");
@@ -280,6 +288,7 @@ namespace CodexTemp
                 string value=args[i].Trim();
                 switch (op)
                 {
+                    case "--harness": harness=Platforms.Get(value).Id;break;
                     case "--turn": turn=value;break;
                     case "--thread":thread=value;break;
                     case "--title":title=value;break;
@@ -299,6 +308,11 @@ namespace CodexTemp
                 }
             }
             if (empty == (files.Count!=0)) throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
+            if(harness!=Platforms.Codex)
+            {
+                Storage.RequireCurrent();
+                return Bridge.Register(harness,thread,turn,project,title,files);
+            }
             if(thread!=null && turn==null)throw new InvalidDataException("补登其他对话必须同时指定已完成的轮次。");
             Session session=thread==null?Session.Current():Session.ById(thread);
             Timeline timeline=session.Turns();

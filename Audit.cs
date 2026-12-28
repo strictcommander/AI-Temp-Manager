@@ -9,6 +9,7 @@ namespace CodexTemp
 {
     public sealed class LogLine
     {
+        public string Harness {get;set;}
         public string Event { get;set; }
         public string When { get;set; }
         public string Mode { get;set; }
@@ -43,7 +44,7 @@ namespace CodexTemp
         }
         public void Result(Choice entry,string error)
         {
-            Write(new LogLine {Event="file",FileName=entry.FilePath,FileId=entry.Stamp.Id,Origin=entry.Origin,
+            Write(new LogLine {Event="file",Harness=entry.Harness,FileName=entry.FilePath,FileId=entry.Stamp.Id,Origin=entry.Origin,
                 Reason=error??entry.Purpose,Status=error==null?"成功":"失败",
                 Bytes=entry.Stamp.Bytes,Allocated=entry.Stamp.Allocated});
         }
@@ -83,9 +84,8 @@ namespace CodexTemp
                         if(header==null || header.Event!="begin" ||
                            (header.Mode!="移入回收站" && header.Mode!="永久删除")) throw new InvalidDataException("日志开头无效");
                         var time=DateTimeOffset.Parse(header.When,CultureInfo.InvariantCulture).ToLocalTime();
-                        var group=new Group {Project=time.ToString("yyyy 年 MM 月"), ThreadKey=file,
-                            Title=time.ToString("MM-dd  HH:mm:ss")+"    "+header.Mode,
-                            TurnKey=file,Time=time,Detail=file,Label="执行中或未完整结束"};
+                        var groups=new Dictionary<string,Group>();
+                        var involved=new HashSet<string>();
                         string line; LogLine end=null;
                         while((line=r.ReadLine())!=null)
                         {
@@ -106,16 +106,26 @@ namespace CodexTemp
                                 }
                                 continue;
                             }
+                            string id=item.Harness??Platforms.Codex;
+                            involved.Add(id);
+                            if(!catalog.Includes(id))continue;
+                            Group group;
+                            if(!groups.TryGetValue(id,out group))
+                                groups[id]=group=new Group{Harness=id,Project=time.ToString("yyyy 年 MM 月"),ThreadKey=file,
+                                    Title=time.ToString("MM-dd  HH:mm:ss")+"    "+header.Mode,TurnKey=file,Time=time,Detail=file};
                             group.Add(new Entry {PathName=path,Bytes=item.Bytes,Allocated=item.Allocated,
                                 Purpose=item.Reason,Status=item.Status,Note=item.Origin+"   "+item.Reason});
                         }
                         if(completed!=null)continue;
-                        int ok=group.Files.Count(e=>e.Status=="成功");
-                        group.Label=(end==null?"执行中或未完整结束":end.Status)+"   成功 "+ok+" / "+header.Total;
-                        group.Detail=header.Mode+"   "+(header.Mode=="移入回收站"?"移入回收站未释放空间":
-                            "成功文件原占用 "+SizeText.Format(group.Files.Where(e=>e.Status=="成功").Sum(e=>e.Allocated)))+
-                            (end==null ? "" : "   操作期间磁盘可用空间变化（含其他程序）  "+Changes(end.FreeChanges));
-                        catalog.Groups.Add(group);
+                        foreach(Group group in groups.Values)
+                        {
+                            int ok=group.Files.Count(e=>e.Status=="成功");
+                            group.Label=(end==null?"执行中或未完整结束":end.Status)+"   成功 "+ok+" / "+group.Files.Count;
+                            group.Detail=header.Mode+"   "+(header.Mode=="移入回收站"?"移入回收站未释放空间":
+                                "成功文件原占用 "+SizeText.Format(group.Files.Where(e=>e.Status=="成功").Sum(e=>e.Allocated)))+
+                                (end==null || involved.Count>1 ? "" : "   操作期间磁盘可用空间变化（含其他程序）  "+Changes(end.FreeChanges));
+                            catalog.Groups.Add(group);
+                        }
                     }
                 }
                 catch(Exception ex){if(!Catalog.ReadProblem(ex))throw;catalog.Warnings.Add(file+"  "+ex.Message);}

@@ -45,7 +45,7 @@ namespace CodexTemp
             var item=button==null?null:button.DataContext as Example;
             if(item==null)return;
             var notice=Get<TextBlock>("Notice");
-            try{Clipboard.SetText(item.Prompt);notice.Text="已复制“"+item.Label+"”，可粘贴到 Codex 对话中。";}
+            try{Clipboard.SetText(item.Prompt);notice.Text="已复制“"+item.Label+"”，可粘贴到已接入平台的对话中。";}
             catch(Exception ex){notice.Text="未能复制。"+ex.GetBaseException().Message;}
             notice.ToolTip=notice.Text;
             e.Handled=true;
