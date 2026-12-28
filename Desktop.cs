@@ -59,19 +59,10 @@ namespace CodexTemp
                 var menu=Btn("ChooseDisk").ContextMenu;
                 if(menu!=null)menu.IsOpen=true;
             };
-            Btn("Configure").Click+=async delegate
-            {
-                if(Busy)return;
-                string old=Places.Store;
-                new Setup(Window,null,null,SelectedClient).Window.ShowDialog();
-                if(Places.Compare.Equals(old,Places.Store))return;
-                extras.Clear();search.Clear();Model=null;
-                if(Mode!=Page.Current)Get<RadioButton>("CurrentTab").IsChecked=true;
-                else await Reload();
-            };
-            Btn("Folder").Click+=delegate{OpenFolder(Places.Store);};
+            Btn("Configure").Click+=async delegate{await Configure(SelectedClient);};
+            Btn("Folder").Click+=async delegate{await OpenRecords();};
             Btn("AddFolder").Click+=delegate{AddScope();};
-            Btn("Guide").Click+=delegate{new Guide(Window).Window.ShowDialog();};
+            Btn("Guide").Click+=delegate{new Guide(Window,SelectedClient).Window.ShowDialog();};
             Btn("Warnings").Click+=delegate{if(Data!=null)Note("需要核实的记录",String.Join("\n\n",Data.Warnings));};
             Btn("Copy").Click+=delegate
             {
@@ -148,6 +139,9 @@ namespace CodexTemp
             var bar=Get<WrapPanel>("Clients");bar.Children.Clear();
             if(found.Count>1)ClientButton(bar,Platforms.All,"全部","查看全部已安装平台");
             foreach(var x in found)ClientButton(bar,x.Id,x.Id=="dsh"?"DSH":x.Name,x.Name+"\n"+x.PathName);
+            Btn("Folder").ContextMenu=null;
+            Btn("Folder").ToolTip=SelectedClient==Platforms.All?"选择要打开的平台记录目录":
+                Storage.Current(SelectedClient)??"为当前平台设置记录目录";
             Set("PlatformInfo",found.Count==0?"未检测到支持的平台":"已检测到 "+found.Count+" 个平台");
             Set("TreeCaption",(SelectedClient==Platforms.All && found.Count>1?"平台  /  ":"")+
                 (Mode==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件"));
@@ -177,6 +171,42 @@ namespace CodexTemp
                 element=VisualTreeHelper.GetParent(element);
             }
             return false;
+        }
+        async Task Configure(string id)
+        {
+            if(Busy)return;
+            int old=Storage.Revision;
+            new Setup(Window,null,null,id).Window.ShowDialog();
+            if(old==Storage.Revision)return;
+            extras.Clear();search.Clear();Model=null;
+            if(Mode!=Page.Current)Get<RadioButton>("CurrentTab").IsChecked=true;
+            else await Reload();
+        }
+        void OpenPlatformFolder(string id)
+        {
+            try{Storage.Require(id);OpenFolder(Storage.Root(id));}
+            catch(Exception ex){Error("无法打开记录目录",ex);}
+        }
+        async Task OpenRecords()
+        {
+            if(Busy || Installed==null || Installed.Count==0)return;
+            if(SelectedClient!=Platforms.All)
+            {
+                string path=Storage.Current(SelectedClient);
+                if(path==null)await Configure(SelectedClient);
+                else OpenPlatformFolder(SelectedClient);
+                return;
+            }
+            var menu=new ContextMenu{PlacementTarget=Btn("Folder"),Placement=PlacementMode.Bottom};
+            foreach(var entry in Installed)
+            {
+                string id=entry.Id,path=Storage.Current(id);
+                var item=new MenuItem{Header=entry.Name+(path==null?"    设置目录…":""),ToolTip=path??Platforms.DefaultFolder(id,entry.PathName)};
+                item.Click+=async delegate{if(path==null)await Configure(id);else OpenPlatformFolder(id);};
+                menu.Items.Add(item);
+            }
+            Btn("Folder").ContextMenu=menu;
+            menu.IsOpen=true;
         }
         void OpenFolder(string path)
         {
@@ -245,6 +275,7 @@ namespace CodexTemp
         {
             Busy=active;Show("Loading",active);Show("Empty",false);
             Get<WrapPanel>("Clients").IsEnabled=Get<StackPanel>("Tabs").IsEnabled=Get<Grid>("Tools").IsEnabled=rows.IsEnabled=!active;
+            Btn("Folder").IsEnabled=!active && Installed!=null && Installed.Count>0;
             Btn("Configure").IsEnabled=Btn("Refresh").IsEnabled=Btn("AddFolder").IsEnabled=Btn("Warnings").IsEnabled=!active;
             if(active)
             {
@@ -276,7 +307,7 @@ namespace CodexTemp
             try
             {
                 var loading=cancel;
-                if(detect)views.Clear();
+                if(detect){views.Clear();Storage.Open();}
                 var found=detect || Installed==null?await Task.Run(()=>Platforms.Detect(),token):Installed;
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
@@ -327,7 +358,7 @@ namespace CodexTemp
             string text=unknown?"缺少清单":scope.Length.ToString("N0")+" 个文件";
             if(Mode==Page.Current)text+="   ·   待清理 "+Data.Groups.Count+" 轮";
             if(Mode==Page.Legacy)text+="   ·   "+Data.ScannedRoots+" 个排查目录";
-            if(log)text+="   ·   "+Data.Groups.Select(g=>g.ThreadKey).Distinct(Places.Compare).Count()+" 次操作";
+            if(log)text+="   ·   "+Data.Groups.Select(g=>Path.GetFileName(g.ThreadKey)).Distinct(Places.Compare).Count()+" 次操作";
             Set("SumNote",text);
             var system=Path.GetPathRoot(Environment.SystemDirectory).Substring(0,2);
             var other=Places.FixedRoots().Select(r=>r.Substring(0,2)).Concat(scope.Select(f=>f.Drive))
@@ -383,8 +414,9 @@ namespace CodexTemp
             Show("Empty",empty);
             if(empty)
             {
-                Set("EmptyTitle",Data.Clients.Length==0?"本机未检测到支持的平台":query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
-                Set("EmptyNote",Data.Clients.Length==0?"安装或打开受支持的应用后，点刷新重新检测。":query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
+                bool setupNeeded=Data.Clients.Length>0 && Data.Clients.All(id=>Storage.Current(id)==null) && Mode!=Page.Legacy && query=="";
+                Set("EmptyTitle",setupNeeded?"尚未设置记录目录":Data.Clients.Length==0?"本机未检测到支持的平台":query!=""?"没有匹配项":Mode==Page.Current?"当前没有可清理的文件":Mode==Page.Legacy?"没有待核实的历史文件":"还没有删除历史");
+                Set("EmptyNote",setupNeeded?"点“设置”即可使用平台主目录下的默认路径，或指定其他文件夹。":Data.Clients.Length==0?"安装或打开受支持的应用后，点刷新重新检测。":query!=""?"换个关键词，或清空搜索。":Mode==Page.Current?
                     (Data.Warnings.Count>0?"点击“查看提示”了解详情。登记新文件后，点刷新即可查看。":"在设置中查看所选平台的规范和接入方法。登记后，点刷新查看。" ):
                     Mode==Page.Legacy?"可以在右上方指定其他临时目录。":"确认处理文件后，这里会显示逐项结果。");
             }
@@ -471,6 +503,12 @@ namespace CodexTemp
             if(Busy || deleting || Model==null || Mode==Page.History || lastQuery!=search.Text.Trim())return;
             Choice[] items=Model.Files.Where(f=>f.Selected).Select(f=>new Choice(f)).ToArray();
             if(items.Length==0)return;
+            var unsaved=items.Select(i=>i.Harness).FirstOrDefault(id=>Storage.Current(id)==null);
+            if(unsaved!=null)
+            {
+                Note("请先保存记录目录","所选文件中包含 "+Platforms.Get(unsaved).Name+" 的历史文件。为保存操作记录，请先为该平台设置目录，再核对清单。");
+                await Configure(unsaved);return;
+            }
             var review=new Review(Window,items);
             if(review.Window.ShowDialog()!=true || review.Approved==null)return;
             deleting=true;

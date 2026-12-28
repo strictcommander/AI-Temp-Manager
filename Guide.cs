@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -19,7 +20,7 @@ namespace CodexTemp
             new Example{Label="补查以前的轮次",Prompt="按规范Alpha整理本对话漏记的轮次。只补登能核实的内容，无法核实的列出来，不要删除。"}
         };
         T Get<T>(string id) where T:FrameworkElement{return (T)Window.FindName(id);}
-        internal Guide(Window owner)
+        internal Guide(Window owner,string id=null)
         {
             Window=Ui.Load<Window>("Guide.xaml");
             Window.Owner=owner;Ui.Fit(Window);
@@ -29,7 +30,9 @@ namespace CodexTemp
             Get<RadioButton>("UsageTab").Checked+=delegate{Switch(true);};
             Get<RadioButton>("CleanupTab").Checked+=delegate{Switch(false);};
             var path=Get<TextBlock>("StorePath");
-            path.Text=Places.Store ?? "还未选择。请回到设置页选择记录目录。";
+            var configured=Platforms.Detect().Where(x=>id==null || id==Platforms.All || x.Id==id)
+                .Select(x=>x.Name+"   "+(Storage.Current(x.Id)??"尚未设置")).ToArray();
+            path.Text=configured.Length==0?"尚未检测到平台。":String.Join("\n",configured);
             path.ToolTip=path.Text;
         }
         void Switch(bool usage)

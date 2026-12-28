@@ -79,7 +79,7 @@ namespace CodexTemp
         internal static string Root(string id,string part)
         {
             if(id==Platforms.Codex)throw new InvalidDataException("Codex 使用原有的记录目录。");
-            return Path.Combine(Places.Store,"平台",Platforms.Get(id).Id,part);
+            return Path.Combine(Storage.Root(id),part);
         }
         internal static string Name(string id,string thread,string turn,bool pending=false)
         {

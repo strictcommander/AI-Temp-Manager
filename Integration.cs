@@ -8,6 +8,7 @@ namespace CodexTemp
     internal sealed class Integration
     {
         public string Folder {get;set;}
+        public string DefaultFolder {get;set;}
         public string Harness {get;set;}
         public string Path {get;set;}
         public string Text {get;set;}
@@ -42,10 +43,11 @@ namespace CodexTemp
             if(id=="trae")return Json.Encode(new {version=1,hooks=events});
             return Json.Encode(new {hooks=events});
         }
-        internal static Integration Describe(string id)
+        internal static Integration Describe(string id,string program=null)
         {
             string exe=Assembly.GetExecutingAssembly().Location;
-            var cfg=new Integration{Folder=Places.Store,Harness=id,Text=Setup.Rule(exe,id)};
+            string home=Platforms.Home(id,program);
+            var cfg=new Integration{Folder=Storage.Current(id),DefaultFolder=Platforms.DefaultFolder(id,program),Harness=id,Text=Setup.Rule(exe,id)};
             switch(id)
             {
                 case Platforms.Codex:
@@ -53,7 +55,7 @@ namespace CodexTemp
                     cfg.Instructions="保存规则后新开对话。使用 Codex 自带的会话日志，无需添加回调。";
                     return cfg;
                 case "dsh":
-                    cfg.Path=System.IO.Path.Combine(Dsh.Home,"AGENTS.md");
+                    cfg.Path=System.IO.Path.Combine(home,"AGENTS.md");
                     cfg.Instructions="保存规则后在 DSH 新开对话。登记器读取当前主对话的 v4 日志，使用 DSH 自带的 Node.js，无需添加回调。";
                     return cfg;
                 case "cursor":
@@ -61,21 +63,20 @@ namespace CodexTemp
                     cfg.HookPath=UserFile(@".cursor\hooks.json");
                     break;
                 case "claude":
-                    string root=Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")??UserFile(".claude");
-                    cfg.Path=System.IO.Path.Combine(root,"CLAUDE.md");
-                    cfg.HookPath=System.IO.Path.Combine(root,"settings.json");
+                    cfg.Path=System.IO.Path.Combine(home,"CLAUDE.md");
+                    cfg.HookPath=System.IO.Path.Combine(home,"settings.json");
                     break;
                 case "trae":
                     cfg.Path="TRAE 设置 → 规则 → 用户规则";
-                    cfg.HookPath=UserFile(@".trae-cn\hooks.json");
+                    cfg.HookPath=System.IO.Path.Combine(home,"hooks.json");
                     break;
                 case "workbuddy":
                     cfg.Path=UserFile(@".codebuddy\CODEBUDDY.md");
                     cfg.HookPath=UserFile(@".codebuddy\settings.json");
                     break;
                 case "opencode":
-                    cfg.Path=UserFile(@".config\opencode\AGENTS.md");
-                    cfg.HookPath=UserFile(@".config\opencode\plugins\alpha-temp.js");
+                    cfg.Path=System.IO.Path.Combine(home,"AGENTS.md");
+                    cfg.HookPath=System.IO.Path.Combine(home,@"plugins\alpha-temp.js");
                     cfg.Hook=Dsh.Resource("OpenCode.js").Replace("__ALPHA_EXE__",Json.Encode(exe));
                     cfg.Instructions="将下方插件保存到指定位置，保留其他插件。需要支持执行事件的 OpenCode 2 和 @opencode/plugin。";
                     return cfg;
@@ -86,7 +87,7 @@ namespace CodexTemp
                 default:throw new ArgumentException("未识别的平台。");
             }
             cfg.Instructions="将回调配置合并到下方文件，保留原有设置。新开对话后生效。";
-            if(id=="trae")cfg.Instructions+=" 国际版请按客户端显示的全局 Hooks 路径保存。";
+            if(id=="trae")cfg.Instructions+=" 请核对客户端显示的全局 Hooks 路径。";
             if(id=="workbuddy")cfg.Instructions+=" 需支持 CodeBuddy 兼容回调的版本。";
             cfg.Hook=JsonConfig(id,"\""+exe.Replace('\\','/')+"\" hook --harness "+id);
             return cfg;

@@ -35,21 +35,20 @@ namespace CodexTemp
         internal static readonly string LegacyStore = Path.Combine(User, "Documents", "Codex", "临时文件记录");
         internal static readonly string Codex = Clean((Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(User, ".codex")).TrimEnd('\\'));
         internal static readonly string Settings = Path.Combine(Clean((Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "").TrimEnd('\\')), "CodexTempManager");
-        internal static string Store {get;private set;}
+        internal static string Store {get{return Storage.Current(Platforms.Codex);}}
         internal static string Records {get{return Path.Combine(Store,"记录");}}
         internal static string Staging {get{return Path.Combine(Store,"暂存");}}
-        internal static string Logs {get{return Path.Combine(Store,"删除历史");}}
-        internal static readonly string[] SystemRoots = {
-            Settings, Codex, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        internal static readonly string[] FixedSystemRoots = {
+            Settings, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
         };
-        internal static string[] ProtectedRoots = SystemRoots.Concat(new[]{LegacyStore}).ToArray();
-        internal static void SelectStore(string path,IEnumerable<string> previous)
+        internal static string[] ProtectedRoots = FixedSystemRoots.Concat(new[]{Codex,LegacyStore}).ToArray();
+        internal static void Protect(IEnumerable<string> folders)
         {
-            Store=path;
-            ProtectedRoots=SystemRoots.Concat(new[]{LegacyStore,path}).Concat(previous).Distinct(Compare).ToArray();
+            ProtectedRoots=FixedSystemRoots.Concat(new[]{Codex,LegacyStore}).Concat(folders)
+                .Concat(Platforms.Supported.Select(c=>Platforms.Home(c.Id))).Distinct(Compare).ToArray();
         }
         static readonly HashSet<string> PrivateFolders = new HashSet<string>(new[] {
             ".claude",".cursor",".workbuddy",".codebuddy",".dsh",".dsh-beta",".opencode",".trae",".trae-cn",".gemini",
@@ -144,8 +143,7 @@ namespace CodexTemp
         internal static void MakeStore(string folder)
         {
             folder = Clean(folder);
-            if (!Under(folder,Store)) throw new InvalidDataException("记录必须保存在固定目录。");
-            CheckFolders(Store);
+            CheckFolders(Storage.WritingRoot(folder));
             CreateChecked(folder);
         }
         internal static void CreateChecked(string folder)

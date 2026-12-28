@@ -119,7 +119,7 @@ namespace CodexTemp
         internal static Catalog Load(Page mode,string[] extras,CancellationToken stop,Action<string> progress,params string[] clients)
         {
             var data=new Catalog{Clients=clients.Distinct().ToArray()};
-            Storage.RequireCurrent();
+            Storage.RequireCurrent(clients);
             if(clients.Length==0)return data;
             if(mode==Page.History){Audit.Read(data,stop);return data;}
             var records=new List<Record>();
@@ -127,13 +127,17 @@ namespace CodexTemp
             List<Alpha.Observed> checkedTurns=null;
             if(data.Includes(Platforms.Codex))
             {
-                checkedTurns=Alpha.Inspect(data,mode,stop,progress);
-                names=new Names(data.Warnings);
-                data.ReadRecords(records,stop,checkedTurns);
+                if(Places.Store!=null)
+                {
+                    checkedTurns=Alpha.Inspect(data,mode,stop,progress);
+                    data.ReadRecords(records,stop,checkedTurns);
+                }
+                if(Places.Store!=null || mode==Page.Legacy)names=new Names(data.Warnings);
             }
             foreach(string id in data.Clients.Where(s=>s!=Platforms.Codex))
             {
                 stop.ThrowIfCancellationRequested();
+                if(Storage.Current(id)==null)continue;
                 progress("正在核对 "+Platforms.Get(id).Name+" 的记录");
                 Bridge.Inspect(id,data,mode,stop);
                 foreach(string dir in Bridge.Subdirs(Bridge.Root(id,"记录")))
@@ -279,7 +283,7 @@ namespace CodexTemp
         internal Catalog Get(string[] clients,CancellationToken stop,Action<string> progress)
         {
             var combined=new Catalog{Clients=clients};
-            Storage.RequireCurrent();
+            Storage.RequireCurrent(clients);
             foreach(string id in clients)
             {
                 stop.ThrowIfCancellationRequested();

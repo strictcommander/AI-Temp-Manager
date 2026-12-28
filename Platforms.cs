@@ -46,6 +46,41 @@ namespace CodexTemp
             if(value==null)throw new ArgumentException("未知平台，请使用 installed --json 中列出的平台 ID。");
             return value;
         }
+        // 预填用户级主目录，不能向受安装程序管理的可执行文件目录写入清单。
+        internal static bool IsStandardHome(string id,string path)
+        {
+            if(id==Codex || id=="dsh" || id=="claude")
+                return Places.Compare.Equals(path,Path.Combine(Places.User,"."+id));
+            if(id=="opencode")return Places.Compare.Equals(path,Path.Combine(Places.User,@".config\opencode"));
+            return Places.Compare.Equals(path,Home(id)) || id=="trae" && Places.Compare.Equals(path,Home(id,"Trae CN.exe"));
+        }
+        internal static string Home(string id,string program=null)
+        {
+            string relative,variable=null;
+            switch(id)
+            {
+                case Codex:return Places.Codex;
+                case "dsh":return Dsh.Home;
+                case "claude":relative=".claude";variable="CLAUDE_CONFIG_DIR";break;
+                case "cursor":relative=".cursor";break;
+                case "workbuddy":relative=".workbuddy";break;
+                case "opencode":
+                    string home=Environment.GetEnvironmentVariable("OPENCODE_CONFIG_DIR");
+                    string xdg=Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+                    return Places.Clean((home??Path.Combine(xdg??Path.Combine(Places.User,".config"),"opencode")).TrimEnd('\\'));
+                case "trae":
+                    string app=Path.GetFileNameWithoutExtension(program??"");
+                    relative=app.EndsWith(" CN",StringComparison.OrdinalIgnoreCase)?".trae-cn":".trae";break;
+                case "antigravity":relative=@".gemini\antigravity";break;
+                default:throw new ArgumentException("未识别的平台。");
+            }
+            string configured=variable==null?null:Environment.GetEnvironmentVariable(variable);
+            return Places.Clean((configured??Path.Combine(Places.User,relative)).TrimEnd('\\'));
+        }
+        internal static string DefaultFolder(string id,string program=null)
+        {
+            return Path.Combine(Home(id,program),"临时文件记录");
+        }
         internal static string[] TemporaryFolders(string id)
         {
             string prefix=Get(id).TempName;

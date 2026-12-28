@@ -212,7 +212,7 @@ namespace CodexTemp
         {
             int n;
             if(!Int32.TryParse(turn,NumberStyles.None,CultureInfo.InvariantCulture,out n))throw new InvalidDataException("DSH 轮次错误。");
-            Alpha.Launch("settle-dsh "+Valid(id)+" "+n.ToString(CultureInfo.InvariantCulture));
+            Alpha.Launch("settle-dsh "+Valid(id)+" "+n.ToString(CultureInfo.InvariantCulture),"dsh");
         }
         internal static int Follow(string id,string turn)
         {

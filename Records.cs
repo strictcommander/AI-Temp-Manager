@@ -179,7 +179,7 @@ namespace CodexTemp
         internal Names(List<string> warnings)
         {
             Projects=new List<ProjectMap>();
-            string map=Path.Combine(Places.Store,"项目.json");
+            string map=Places.Store==null?null:Path.Combine(Places.Store,"项目.json");
             if (File.Exists(map))
             {
                 Places.CheckFolders(Places.Store);
@@ -191,7 +191,7 @@ namespace CodexTemp
                     p.path=Places.Clean(p.path.TrimEnd('\\')); Projects.Add(p);
                 }
             }
-            string earlier=Path.Combine(Places.Store,"旧对话目录.json");
+            string earlier=Places.Store==null?null:Path.Combine(Places.Store,"旧对话目录.json");
             if(File.Exists(earlier))
             {
                 var all=Json.Read<List<EarlierThread>>(earlier);
@@ -311,9 +311,9 @@ namespace CodexTemp
                 }
             }
             if (empty == (files.Count!=0)) throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
+            Storage.Require(harness);
             if(harness!=Platforms.Codex)
             {
-                Storage.RequireCurrent();
                 return Bridge.Register(harness,thread,turn,project,title,files);
             }
             if(thread!=null && turn==null)throw new InvalidDataException("补登其他对话必须同时指定已完成的轮次。");
@@ -340,7 +340,7 @@ namespace CodexTemp
                 TurnId=slot.Id,Number=slot.Number,Started=slot.Started,Completed=slot.Completed,
                 Recorded=DateTimeOffset.Now.ToString("o"),Files=files};
             if(String.IsNullOrWhiteSpace(record.Title)) throw new InvalidDataException("索引里还没有当前对话名称，请用 --title 指定实际标题。");
-            Storage.RequireCurrent();
+            Storage.RequireCurrent(harness);
             return Alpha.Register(session,record);
         }
     }

@@ -85,13 +85,13 @@ namespace CodexTemp
             if(!Json.GuidText(thread)||!Json.GuidText(turn))throw new InvalidDataException("轮次标识无效。");
             Launch("settle "+thread+" "+turn);
         }
-        internal static void Launch(string command)
+        internal static void Launch(string command,string id=Platforms.Codex)
         {
             string app=Assembly.GetExecutingAssembly().Location;
             var args=new StringBuilder("\""+app+"\" "+command);
             var start=new Startup { Size=Marshal.SizeOf(typeof(Startup)),Flags=1,Show=0 };
             Child child;
-            if(!CreateProcess(app,args,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Places.Store,ref start,out child))
+            if(!CreateProcess(app,args,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Storage.Root(id),ref start,out child))
                 throw new Win32Exception(Marshal.GetLastWin32Error(),"已暂存，但完成检查未启动。可在管理器中刷新。");
             CloseHandle(child.Thread);CloseHandle(child.Process);
         }

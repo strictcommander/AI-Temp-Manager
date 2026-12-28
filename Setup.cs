@@ -13,7 +13,7 @@ namespace CodexTemp
         internal readonly Window Window;
         readonly TextBox location;
         readonly TextBlock pathHint,ruleHint;
-        readonly Button finish,save,copy,copyHook;
+        readonly Button finish,save,copy,copyHook,useDefault;
         readonly ComboBox clients;
         Integration config;
         T Get<T>(string id) where T:FrameworkElement{return (T)Window.FindName(id);}
@@ -40,33 +40,37 @@ namespace CodexTemp
             copy=Get<Button>("CopyRule");
             if(parent!=null)finish.Content="完成";
             Get<TextBlock>("Version").Text="v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
-            Get<Button>("HowTo").Click+=delegate{new Guide(Window).Window.ShowDialog();};
+            Get<Button>("HowTo").Click+=delegate{new Guide(Window,config==null?null:config.Harness).Window.ShowDialog();};
             copyHook=Get<Button>("CopyHook");
             clients=Get<ComboBox>("PlatformsList");
             var detected=Platforms.Detect();
             foreach(var entry in detected)clients.Items.Add(new ComboBoxItem{Content=entry.Name,Tag=entry.Id,ToolTip=entry.PathName});
+            useDefault=Get<Button>("UseDefault");
+            useDefault.Click+=delegate{if(config!=null)location.Text=config.DefaultFolder;};
+            location.TextChanged+=delegate{Update();};
             clients.SelectionChanged+=delegate{RefreshRule();};
-            clients.SelectedIndex=Math.Max(0,detected.FindIndex(x=>x.Id==selected));
-            RefreshRule();
+            int choice=detected.FindIndex(x=>x.Id==selected);
+            if(choice<0 && proposed==null)choice=detected.FindIndex(x=>Storage.Current(x.Id)!=null);
+            if(detected.Count==0)RefreshRule();
+            else clients.SelectedIndex=Math.Max(0,choice);
+            if(proposed!=null && config!=null)location.Text=proposed;
             copyHook.Click+=delegate
             {
                 try
                 {
-                    Storage.RequireCurrent();
+                    Storage.RequireCurrent(config.Harness);
                     Clipboard.SetText(config.Hook);
                     Message(ruleHint,"已复制。请按说明保存，保留文件中原有的内容。",false);
                 }
                 catch(Exception ex){Message(ruleHint,"无法复制。"+ex.GetBaseException().Message,true);}
             };
-            location.Text=proposed ?? Places.Store ?? Storage.Suggested ?? "";
-            location.TextChanged+=delegate{Update();};
             Get<Button>("Browse").Click+=delegate{Browse();};
             save.Click+=delegate
             {
                 try
                 {
-                    Storage.Save(location.Text);
-                    location.Text=Places.Store;Update();
+                    Storage.Save(location.Text,config.Harness);
+                    RefreshRule();
                 }
                 catch(Exception ex){Message(pathHint,"未保存。"+ex.GetBaseException().Message,true);}
             };
@@ -74,7 +78,7 @@ namespace CodexTemp
             {
                 try
                 {
-                    Storage.RequireCurrent();
+                    Storage.RequireCurrent(config.Harness);
                     Clipboard.SetText(config.Text);
                     Message(ruleHint,"已复制。请粘贴到上方指定的位置，已有规范Alpha时只更新该段。",false);
                 }
@@ -89,7 +93,11 @@ namespace CodexTemp
         void RefreshRule()
         {
             var item=clients.SelectedItem as ComboBoxItem;
-            config=item==null?null:Integration.Describe((string)item.Tag);
+            config=item==null?null:Integration.Describe((string)item.Tag,(string)item.ToolTip);
+            location.Text=config==null?"":Storage.Suggested(config.Harness,(string)item.ToolTip);
+            useDefault.ToolTip=config==null?null:config.DefaultFolder;
+            Get<TextBlock>("RuleIntro").Text=config==null?"安装或打开平台后重新打开设置。":
+                "将规范复制到 "+Platforms.Get(config.Harness).Name+" 的下列位置，保留原有内容。只排查旧文件可跳过此步。";
             var rules=Get<TextBox>("RulePath");
             rules.Text=config==null?"未检测到支持的平台":config.Path;rules.ToolTip=rules.Text;
             bool needsHook=config!=null && !String.IsNullOrEmpty(config.Hook);
@@ -98,26 +106,31 @@ namespace CodexTemp
             Get<DockPanel>("HookPanel").Visibility=needsHook?Visibility.Visible:Visibility.Collapsed;
             copyHook.Content=config!=null && config.Harness=="opencode"?"复制插件":"复制回调配置";
             Get<TextBlock>("Instructions").Text=config==null?"安装或打开平台后，请重新打开设置。":config.Instructions;
-            ruleHint.Text="移动或重命名程序后，请更新规范及回调中的程序路径。";
+            Message(ruleHint,"移动或重命名程序后，请更新规范及回调中的程序路径。",false);
+            ruleHint.Foreground=(Brush)Window.FindResource("Muted");
             Update();
         }
         void Update()
         {
             bool empty=String.IsNullOrWhiteSpace(location.Text);
-            bool saved=Places.Store!=null && Places.Compare.Equals(Places.Store,location.Text.Trim().TrimEnd('\\'));
+            string path=location.Text.Trim().TrimEnd('\\');
+            bool saved=config!=null && config.Folder!=null && Places.Compare.Equals(config.Folder,path);
+            bool standard=config!=null && Places.Compare.Equals(config.DefaultFolder,path);
             Get<TextBlock>("Placeholder").Visibility=empty?Visibility.Visible:Visibility.Collapsed;
-            save.IsEnabled=!empty && !saved;
-            finish.IsEnabled=saved;
-            copy.IsEnabled=copyHook.IsEnabled=saved && config!=null;
+            location.IsEnabled=Get<Button>("Browse").IsEnabled=config!=null;
+            useDefault.IsEnabled=config!=null && !standard;
+            save.IsEnabled=config!=null && !empty && !saved;
+            finish.IsEnabled=Storage.Enabled && (saved || config==null || config.Folder==null);
+            copy.IsEnabled=copyHook.IsEnabled=saved;
             location.ToolTip=location.Text;
-            if(saved)Message(pathHint,"此目录已启用。切换目录时会保留原来的记录。",false);
-            else
-            {
-                pathHint.Foreground=(Brush)Window.FindResource("Muted");
-                pathHint.Text=Places.Store!=null ? "保存后切换目录，旧清单不会迁移或删除。" :
-                    !empty && Places.Compare.Equals(location.Text,Places.LegacyStore) && File.Exists(Path.Combine(Places.LegacyStore,"启用.json")) ? "检测到旧版记录。确认路径后点“保存目录”即可沿用。" :
-                    "新路径会在保存时创建。请选择本地 NTFS 或 ReFS 固定磁盘。";
-            }
+            pathHint.Foreground=(Brush)Window.FindResource("Muted");
+            if(config==null)pathHint.Text="未检测到支持的平台。";
+            else if(saved)Message(pathHint,standard?"已启用此平台的默认目录。":"正在使用已保存的目录。切换目录不会移动旧清单。",false);
+            else if(config.Folder!=null)pathHint.Text="保存后只切换当前平台。原目录中的记录会保留，切回原目录即可查看。";
+            else if(standard)pathHint.Text="点“保存目录”启用默认路径，也可浏览选择其他专用文件夹。";
+            else if(!empty && Places.Compare.Equals(path,Places.LegacyStore) && File.Exists(Path.Combine(Places.LegacyStore,"启用.json")))
+                pathHint.Text="检测到旧版记录。确认路径后点“保存目录”即可沿用。";
+            else pathHint.Text="请选择固定磁盘上的新目录、专用空文件夹或本平台的旧记录目录。";
         }
         void Browse()
         {
@@ -125,7 +138,9 @@ namespace CodexTemp
             {
                 dialog.Description="请选择专用空文件夹或已有的规范Alpha记录目录";
                 dialog.ShowNewFolderButton=true;
-                if(Places.Store!=null)dialog.SelectedPath=Places.Store;
+                if(Directory.Exists(location.Text))dialog.SelectedPath=location.Text;
+                else if(config!=null && Directory.Exists(Path.GetDirectoryName(config.DefaultFolder)))
+                    dialog.SelectedPath=Path.GetDirectoryName(config.DefaultFolder);
                 var owner=new System.Windows.Forms.NativeWindow();
                 owner.AssignHandle(new WindowInteropHelper(Window).Handle);
                 try
@@ -159,7 +174,7 @@ namespace CodexTemp
                 "- 用户说“依照规范Alpha执行”时核实并登记本轮。说“按规范Alpha整理”时按指定范围排查漏记，只补登可核实的轮次，说明未核实项。两者均不授权删除。删除由用户在管理器中勾选并确认。",
                 "- 各对话独立从 1 连续编号。只有同一轮次 ID 的用户请求从开始到正常完成才计数。取消、中断、失败、未完成、进度消息和工具调用均不另计。",
                 "- 每轮最终回复前核实本轮新建且已可清理的临时文件。只登记能确认用途的绝对路径。保护原件、源码、交付物、存档、依赖和仍在使用的文件。",
-                "- 每轮调用一次登记器，纯问答也登记。使用本机管理器中选定的记录目录，先在 PowerShell 设置登记器路径。",
+                "- 每轮调用一次登记器，纯问答也登记。使用管理器为此平台保存的目录，新接入时默认选用平台主目录下的“临时文件记录”。先在 PowerShell 设置登记器路径。",
                 "",
                 "```powershell",
                 "$登记器 = '"+quoted+"'",

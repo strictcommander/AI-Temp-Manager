@@ -39,7 +39,7 @@
           <Border Style="{StaticResource Section}" Background="#E9F0FF" BorderBrush="#CDDCFB">
             <StackPanel>
               <TextBlock Style="{StaticResource Topic}" Text="配置一次，以后照常提问" Foreground="#174699"/>
-              <TextBlock Style="{StaticResource Body}" Text="在“设置”中保存记录目录，选中平台后复制规范到指定位置。若显示回调配置或插件，也要按说明保存。"/>
+              <TextBlock Style="{StaticResource Body}" Text="在“设置”中先选平台。默认记录目录是这个平台主目录下的“临时文件记录”。保存目录后复制规范，若显示回调或插件也须按说明接入。"/>
               <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="下载助手会问“是否把规范Alpha写入工作规范中？”你也可以同意它代写。保存后新开对话，无需每轮重复提醒。"/>
             </StackPanel>
           </Border>
@@ -68,7 +68,7 @@
           <Border Style="{StaticResource Section}" Margin="0,12,0,10">
             <StackPanel>
               <TextBlock Style="{StaticResource Topic}" Text="怎么确认登记成功"/>
-              <TextBlock Style="{StaticResource Body}" Text="等回复正常结束后按 F5。Codex 的清单在“记录”目录，其他平台在“平台 → 平台编号 → 记录”。确认没有临时文件时，清单里的 Files 是 []，这一轮会在日常列表中隐藏。"/>
+              <TextBlock Style="{StaticResource Body}" Text="正常回复结束后按 F5。选中平台，点“记录目录”查看该平台的“记录”子目录。已确认没有临时文件的轮次仍会登记，日常列表会自动隐藏。"/>
               <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="有临时文件时，在“日常清理”展开项目、对话和轮次。若“查看提示”显示未核实，请补查该轮。仅登记不会删除文件。"/>
             </StackPanel>
           </Border>

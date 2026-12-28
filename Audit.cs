@@ -25,35 +25,46 @@ namespace CodexTemp
     }
     internal sealed class Audit : IJournal, IDisposable
     {
-        readonly FileStream stream;
+        // 一次勾选可能跨平台。先为涉及的每个目录打开日志，再允许执行第一项。
+        readonly Dictionary<string,FileStream> streams=new Dictionary<string,FileStream>(Places.Compare);
+        readonly Dictionary<string,int> totals=new Dictionary<string,int>(Places.Compare);
+        readonly Dictionary<string,long> occupied=new Dictionary<string,long>(Places.Compare);
         internal Audit(Request request)
         {
-            Places.MakeStore(Places.Logs);
-            string path=Path.Combine(Places.Logs,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".jsonl");
-            stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read);
+            string name=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".jsonl";
             try
             {
-                Write(new LogLine { Event="begin", Mode=request.How==Disposition.Recycle?"移入回收站":"永久删除",Total=request.Items.Length });
+                foreach(var batch in request.Items.GroupBy(item=>Storage.Logs(item.Harness),Places.Compare))
+                {
+                    Places.MakeStore(batch.Key);
+                    var stream=new FileStream(Path.Combine(batch.Key,name),FileMode.CreateNew,FileAccess.Write,FileShare.Read);
+                    streams.Add(batch.Key,stream);totals.Add(batch.Key,0);occupied.Add(batch.Key,0);
+                    Write(stream,new LogLine {Event="begin",Mode=request.How==Disposition.Recycle?"移入回收站":"永久删除",Total=batch.Count()});
+                }
             }
             catch{Dispose();throw;}
         }
-        void Write(LogLine line)
+        static void Write(FileStream stream,LogLine line)
         {
             line.When=DateTimeOffset.Now.ToString("o");
-            byte[] b=Json.Utf8.GetBytes(Json.Encode(line)+"\n"); stream.Write(b,0,b.Length);stream.Flush(true);
+            byte[] b=Json.Utf8.GetBytes(Json.Encode(line)+"\n");stream.Write(b,0,b.Length);stream.Flush(true);
         }
         public void Result(Choice entry,string error)
         {
-            Write(new LogLine {Event="file",Harness=entry.Harness,FileName=entry.FilePath,FileId=entry.Stamp.Id,Origin=entry.Origin,
+            string folder=Storage.Logs(entry.Harness);
+            Write(streams[folder],new LogLine {Event="file",Harness=entry.Harness,FileName=entry.FilePath,FileId=entry.Stamp.Id,Origin=entry.Origin,
                 Reason=error??entry.Purpose,Status=error==null?"成功":"失败",
                 Bytes=entry.Stamp.Bytes,Allocated=entry.Stamp.Allocated});
+            totals[folder]++;
+            if(error==null)occupied[folder]+=entry.Stamp.Allocated;
         }
         internal void Finish(Summary summary)
         {
-            Write(new LogLine {Event="end",Status=summary.Stopped?"已停止":"已完成",
-                Total=summary.Success+summary.Failed,Allocated=summary.Allocated,FreeChanges=summary.FreeChanges});
+            foreach(var file in streams)
+                Write(file.Value,new LogLine {Event="end",Status=summary.Stopped?"已停止":"已完成",
+                    Total=totals[file.Key],Allocated=occupied[file.Key],FreeChanges=streams.Count==1?summary.FreeChanges:null});
         }
-        public void Dispose(){stream.Dispose();}
+        public void Dispose(){foreach(var stream in streams.Values)stream.Dispose();}
         internal static string Changes(Dictionary<string,long> changes)
         {
             if(changes==null) return "";
@@ -70,9 +81,9 @@ namespace CodexTemp
         }
         internal static void Read(Catalog catalog,CancellationToken stop,Dictionary<string,LogLine> completed=null)
         {
-            if(!Directory.Exists(Places.Logs))return;
-            Places.CheckFolders(Places.Logs);
-            foreach(string file in Directory.EnumerateFiles(Places.Logs,"*.jsonl").OrderByDescending(p=>p))
+            var files=catalog.Clients.Where(id=>Storage.Current(id)!=null).Select(Storage.Logs).Distinct(Places.Compare)
+                .SelectMany(dir=>Bridge.FilesIn(dir,"*.jsonl")).OrderByDescending(p=>Path.GetFileName(p));
+            foreach(string file in files)
             {
                 stop.ThrowIfCancellationRequested();
                 try
@@ -95,6 +106,10 @@ namespace CodexTemp
                             if(item.Event=="end"){end=item;break;}
                             if(item.Event!="file" || item.Bytes<0 || item.Allocated<0) throw new InvalidDataException("日志条目无效");
                             string path=Places.Clean(item.FileName);
+                            string id=item.Harness??Platforms.Codex;
+                            involved.Add(id);
+                            if(!catalog.Includes(id) || Storage.Current(id)==null ||
+                               !Places.Compare.Equals(Storage.Logs(id),Path.GetDirectoryName(file)))continue;
                             if(completed!=null)
                             {
                                 if(item.Status=="成功")
@@ -106,9 +121,6 @@ namespace CodexTemp
                                 }
                                 continue;
                             }
-                            string id=item.Harness??Platforms.Codex;
-                            involved.Add(id);
-                            if(!catalog.Includes(id))continue;
                             Group group;
                             if(!groups.TryGetValue(id,out group))
                                 groups[id]=group=new Group{Harness=id,Project=time.ToString("yyyy 年 MM 月"),ThreadKey=file,
@@ -123,7 +135,7 @@ namespace CodexTemp
                             group.Label=(end==null?"执行中或未完整结束":end.Status)+"   成功 "+ok+" / "+group.Files.Count;
                             group.Detail=header.Mode+"   "+(header.Mode=="移入回收站"?"移入回收站未释放空间":
                                 "成功文件原占用 "+SizeText.Format(group.Files.Where(e=>e.Status=="成功").Sum(e=>e.Allocated)))+
-                                (end==null || involved.Count>1 ? "" : "   操作期间磁盘可用空间变化（含其他程序）  "+Changes(end.FreeChanges));
+                                (end==null || involved.Count>1 || end.FreeChanges==null ? "" : "   操作期间磁盘可用空间变化（含其他程序）  "+Changes(end.FreeChanges));
                             catalog.Groups.Add(group);
                         }
                     }
