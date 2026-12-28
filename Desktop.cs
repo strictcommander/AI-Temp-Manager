@@ -20,6 +20,7 @@ namespace CodexTemp
         internal readonly Window Window;
         readonly ListBox rows;
         readonly TextBox search;
+        readonly CheckBox selectAll;
         readonly DispatcherTimer debounce;
         readonly CurrentViews views=new CurrentViews();
         readonly List<string> extras=new List<string>();
@@ -45,6 +46,8 @@ namespace CodexTemp
             SelectedClient=Platforms.All;
             Window=Ui.Load<Window>("Main.xaml");Ui.Fit(Window);
             rows=Get<ListBox>("Rows");search=Get<TextBox>("Search");
+            selectAll=Get<CheckBox>("SelectAll");
+            selectAll.Click+=delegate{SelectCurrent(false);};
             debounce=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(210)};
             debounce.Tick+=delegate {debounce.Stop();if(!Busy)Rebuild(false);};
             Window.SizeChanged+=delegate{Layout();};
@@ -109,6 +112,9 @@ namespace CodexTemp
             {
                 if(Busy)return;
                 if(e.Key==Key.F5){e.Handled=true;await Reload();}
+                // 在搜索框内保留系统的文本全选功能。
+                if(e.Key==Key.A && Keyboard.Modifiers==ModifierKeys.Control && !search.IsKeyboardFocusWithin && selectAll.IsEnabled)
+                {e.Handled=true;SelectCurrent(true);}
                 if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;search.Focus();search.SelectAll();}
                 if(e.Key==Key.Escape && search.IsKeyboardFocusWithin){search.Clear();e.Handled=true;}
             };
@@ -282,7 +288,8 @@ namespace CodexTemp
                 cancel=new CancellationTokenSource();debounce.Stop();Set("ProgressText",label);
                 Btn("Stop").Content=deleting?"停止后续操作":"停止排查";
                 Show("Stop",deleting || Mode==Page.Legacy);Btn("Stop").IsEnabled=true;
-                Btn("Clear").IsEnabled=Btn("Remove").IsEnabled=false;
+                Btn("Clear").IsEnabled=Btn("Remove").IsEnabled=selectAll.IsEnabled=false;
+                if(Model==null)selectAll.IsChecked=false;
             }
             else if(cancel!=null){cancel.Dispose();cancel=null;}
         }
@@ -294,6 +301,7 @@ namespace CodexTemp
             if(prior!=null)prior.Clear();
             Model=null;Data=null;rows.ItemsSource=null;
             Show("AddFolder",active==Page.Legacy);Show("Actions",active!=Page.History);
+            Show("SelectionHeader",active!=Page.History);
             Show("LegacyNotice",active==Page.Legacy);
             Show("Warnings",false);Show("SelectionDetails",false);Show("Copy",false);Show("Locate",false);
             Set("TreeCaption",active==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件");
@@ -486,12 +494,26 @@ namespace CodexTemp
                 e.Handled=true;
             }
         }
+        bool SelectionReady
+        {
+            get{return !Busy && Model!=null && Mode!=Page.History && rows.IsEnabled && lastQuery==search.Text.Trim();}
+        }
+        void SelectCurrent(bool forceAll)
+        {
+            // 部分勾选后点击表头会补齐选择。Ctrl+A 重复按也始终保持全选。
+            if(SelectionReady)Model.SetAll(forceAll || Model.Mark!=true);
+            Selection();
+        }
         void Selection()
         {
+            bool ready=SelectionReady;
+            selectAll.Content=search.Text.Trim().Length==0?"全选":"全选结果";
+            selectAll.IsEnabled=ready && Model.Available>0;
+            selectAll.IsChecked=ready?Model.Mark:false;
             if(Model==null)return;
             if(Mode==Page.History){Set("Selection","删除历史仅供查询");return;}
-            var picked=Model.Files.Where(f=>f.Selected && f.CanSelect).ToList();
-            bool enabled=!Busy && picked.Count>0;
+            var picked=Model.Selected.ToList();
+            bool enabled=ready && picked.Count>0;
             Btn("Clear").IsEnabled=Btn("Remove").IsEnabled=enabled;
             string summary="已选择 "+picked.Count.ToString("N0")+" 个文件     ·     占用 "+SizeText.Format(picked.Sum(f=>f.Allocated));
             if(picked.Count>0)summary+="     "+String.Join("   ",picked.GroupBy(f=>f.Drive).Select(g=>g.Key+" "+SizeText.Format(g.Sum(f=>f.Allocated))));
@@ -500,8 +522,8 @@ namespace CodexTemp
         }
         internal async Task ReviewSelection()
         {
-            if(Busy || deleting || Model==null || Mode==Page.History || lastQuery!=search.Text.Trim())return;
-            Choice[] items=Model.Files.Where(f=>f.Selected).Select(f=>new Choice(f)).ToArray();
+            if(deleting || !SelectionReady)return;
+            Choice[] items=Model.Selected.Select(f=>new Choice(f)).ToArray();
             if(items.Length==0)return;
             var unsaved=items.Select(i=>i.Harness).FirstOrDefault(id=>Storage.Current(id)==null);
             if(unsaved!=null)

@@ -76,7 +76,7 @@ namespace CodexTemp
         {
             if(FileItem!=null)
             {
-                Count=1; Available=FileItem.CanSelect?1:0; Chosen=FileItem.Selected?1:0;
+                Count=1; Available=FileItem.CanSelect?1:0; Chosen=FileItem.Selected?Available:0;
                 Logical=FileItem.Bytes; Occupied=FileItem.Allocated;EligibleBytes=Available==0?0:Occupied;
                 return;
             }
@@ -103,7 +103,7 @@ namespace CodexTemp
         }
         void SetSubtree(bool value)
         {
-            if(Available==0)return;
+            if(Available==0 || Chosen==(value?Available:0))return;
             if(FileItem!=null) FileItem.Selected=value;
             foreach(var c in Children)c.SetSubtree(value);
             Chosen=value?Available:0;Changed();
@@ -220,9 +220,22 @@ namespace CodexTemp
         {
             foreach(var r in Branches.Values)r.Open(value);
         }
-        internal void Clear()
+        // Roots 只包含当前筛选结果。折叠只影响显示，不缩小勾选范围。
+        internal int Available {get{return Roots.Sum(n=>n.Available);}}
+        // 底部统计和确认窗口使用同一份选择，始终排除不可操作的文件。
+        internal IEnumerable<Entry> Selected {get{return Files.Where(f=>f.CanSelect && f.Selected);}}
+        internal bool? Mark
         {
-            foreach(Row n in Roots)if(n.Chosen!=0)n.SetCheck(false);
+            get
+            {
+                int chosen=Roots.Sum(n=>n.Chosen);
+                return chosen==0?(bool?)false:chosen==Available?(bool?)true:null;
+            }
         }
+        internal void SetAll(bool value)
+        {
+            foreach(var root in Roots)root.SetCheck(value);
+        }
+        internal void Clear(){SetAll(false);}
     }
 }

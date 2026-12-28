@@ -169,7 +169,7 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <Button x:Name="Warnings" Visibility="Collapsed" Foreground="#984807" Style="{StaticResource Plain}" Content="查看提示"/>
               <Button x:Name="AddFolder" Visibility="Collapsed" Style="{StaticResource Plain}" ToolTip="在本次排查中加入你指定的临时目录" Content="＋ 指定目录"/>
-              <Button x:Name="Guide" Style="{StaticResource Plain}" Content="使用说明" ToolTip="查看登记与排查范围"/>
+              <Button x:Name="Guide" Style="{StaticResource Plain}" Content="使用说明" ToolTip="了解规范Alpha、登记和清理方法"/>
             </StackPanel>
             <StackPanel x:Name="Tabs" Orientation="Horizontal">
               <RadioButton x:Name="CurrentTab" Style="{StaticResource Tab}" IsChecked="True" GroupName="View" Content="日常清理"/>
@@ -212,7 +212,16 @@
               <ColumnDefinition/><ColumnDefinition Width="104"/><ColumnDefinition Width="75"/>
               <ColumnDefinition Width="104"/><ColumnDefinition Width="110"/>
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="TreeCaption" Text="项目  /  对话  /  轮次  /  文件" Margin="22,0,0,0" Style="{StaticResource Hint}"/>
+            <DockPanel Margin="22,0,0,0">
+              <StackPanel x:Name="SelectionHeader" Orientation="Horizontal" Margin="14,0,0,0">
+                <CheckBox x:Name="SelectAll" Style="{StaticResource SelectBox}" Width="Auto" Height="32"
+                          Content="全选" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Blue}"
+                          IsEnabled="False" AutomationProperties.Name="全选当前结果中的可选文件" AutomationProperties.AcceleratorKey="Ctrl+A"
+                          ToolTip="勾选当前结果里的所有可选文件，包括已折叠的分组。再点一次取消全选。列表快捷键 Ctrl+A"/>
+                <Border Width="1" Height="15" Background="#CFD9E9" Margin="14,0"/>
+              </StackPanel>
+              <TextBlock x:Name="TreeCaption" Text="项目  /  对话  /  轮次  /  文件" Style="{StaticResource Hint}"/>
+            </DockPanel>
             <TextBlock Grid.Column="1" Text="状态" Style="{StaticResource Col}"/>
             <TextBlock Grid.Column="2" Text="文件数" Style="{StaticResource Col}"/>
             <TextBlock Grid.Column="3" Text="文件大小" Style="{StaticResource Col}"/>

@@ -38,9 +38,18 @@
         <StackPanel x:Name="Usage">
           <Border Style="{StaticResource Section}" Background="#E9F0FF" BorderBrush="#CDDCFB">
             <StackPanel>
-              <TextBlock Style="{StaticResource Topic}" Text="配置一次，以后照常提问" Foreground="#174699"/>
-              <TextBlock Style="{StaticResource Body}" Text="在“设置”中先选平台。默认记录目录是这个平台主目录下的“临时文件记录”。保存目录后复制规范，若显示回调或插件也须按说明接入。"/>
-              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="下载助手会问“是否把规范Alpha写入工作规范中？”你也可以同意它代写。保存后新开对话，无需每轮重复提醒。"/>
+              <TextBlock Style="{StaticResource Topic}" Text="规范Alpha是什么？" Foreground="#174699"/>
+              <TextBlock Style="{StaticResource Body}" Text="规范Alpha 是你和 AI 的一个约定。每轮对话结束前，AI 把这次生成、以后用不上的临时文件列成清单，写清楚存在哪儿、做什么用、占多大空间。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="比如你让 AI 做海报，原图和定稿要留着，试排版用的两张预览图就可以列进清单。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="你在“日常清理”里核对清单，决定删哪些。没登记的文件可以去“历史排查”里找。你不确认，程序就不会删。"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Section}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Topic}" Text="第一次怎么用"/>
+              <TextBlock Style="{StaticResource Body}" Text="打开“设置”，选好平台，点“保存目录”。默认用该平台主目录下的“临时文件记录”文件夹。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="点“复制规范Alpha”，按页面提示把这段话保存到 AI 的工作规范里。如果还有回调或插件，也要按提示设置。保存后新开对话，以后照常提问就行。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="让 AI 帮你安装时，它应先问“是否把规范Alpha写入工作规范中？”等你同意后再写入。"/>
             </StackPanel>
           </Border>
           <TextBlock Style="{StaticResource Topic}" Margin="1,1,0,9" Text="可以直接发给 AI 的话"/>
@@ -78,7 +87,8 @@
             <StackPanel>
               <TextBlock Style="{StaticResource Topic}" Text="日常清理"/>
               <TextBlock Style="{StaticResource Body}" Text="顶部切换本机已安装的平台，点箭头展开项目。选中文件可看完整路径。已处理的文件和空分组会隐藏，原编号保留。按 F5 刷新。未核实和暂时无法处理的记录可在“查看提示”中查询。"/>
-              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="勾选上级会选中当前筛选范围内可操作的子项。改变搜索条件、切换页面或刷新都会清空选择。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="点表头“全选”或在列表里按 Ctrl+A，会勾选当前平台下所有可选文件，折叠的分组也算。顶部选了“全部”就包括多个平台。搜索后点“全选结果”，只勾选匹配的文件。"/>
+              <TextBlock Style="{StaticResource Body}" Margin="0,5,0,0" Text="只想清理一组就勾选组名。全选后再点一次可取消，也可以点“取消选择”。换平台、换页面、修改搜索或刷新都会清空勾选。"/>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource Section}">

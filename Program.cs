@@ -11,7 +11,7 @@ using System.Windows.Markup;
 [assembly:AssemblyTitle("规范Alpha · AI 临时文件管理器")]
 [assembly:AssemblyProduct("规范Alpha · AI 临时文件管理器")]
 [assembly:AssemblyDescription("按项目、对话与完整轮次管理已登记的临时文件")]
-[assembly:AssemblyVersion("2.1.0.0")]
+[assembly:AssemblyVersion("2.2.0.0")]
 [assembly:ComVisible(false)]
 namespace CodexTemp
 {

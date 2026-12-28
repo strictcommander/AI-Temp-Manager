@@ -120,6 +120,8 @@
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <Grid Background="Transparent">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="True"/>
             <Border Name="Box" Background="White" Width="16" Height="16" CornerRadius="4"
                     BorderThickness="1" BorderBrush="#8698B3">
               <Path Name="Mark" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round"
@@ -143,6 +145,7 @@
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
             <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Foreground" Value="#8291A8"/>
               <Setter TargetName="Box" Property="Background" Value="#E8EDF4"/>
               <Setter TargetName="Box" Property="BorderBrush" Value="#CCD5E3"/>
             </Trigger>
