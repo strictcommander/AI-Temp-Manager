@@ -15,7 +15,7 @@ $uri = 'https://github.com/strictcommander/Codex-Temp-Manager/releases/latest/do
 $client = [Net.Http.HttpClient]::new()
 try {
     $client.Timeout = [TimeSpan]::FromSeconds(90)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('AlphaTempManager-Download/2.0.0')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('AlphaTempManager-Download/2.1.0')
     $response = $client.GetAsync($uri).GetAwaiter().GetResult()
     try {
         [void]$response.EnsureSuccessStatusCode()
@@ -38,5 +38,5 @@ Write-Output "已下载 $($info.ProductName) $($info.FileVersion)，程序位于
 Write-Output '请 AI 助手在本次聊天回复中附上下面的提醒并询问两个问题。只提供路径不代表同意写入工作规范。'
 Write-Output '启用后在已接入的平台新开对话，照常提问即可。需要提醒时说“依照规范Alpha执行”，等回复结束后按 F5 查看。'
 Write-Output '设置规范alpha之前的对话不保证找到全部临时文件。'
-Write-Output '你希望把规范Alpha的临时文件记录保存在哪个文件夹？请提供完整路径。'
+Write-Output '临时文件记录保存在哪个文件夹？可以用该平台主目录下的“临时文件记录”，已有设置可沿用原目录。若要改到别处，请提供完整路径。'
 Write-Output '是否把规范Alpha写入工作规范中？如同意，请指明平台。接入后按轮登记，不自动删除文件。'
