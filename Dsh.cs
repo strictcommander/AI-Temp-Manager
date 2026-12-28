@@ -41,7 +41,8 @@ namespace CodexTemp
         }
         static string Valid(string thread)
         {
-            if(thread==null || !thread.StartsWith("session-",StringComparison.Ordinal) || !Json.GuidText(thread.Substring(8)))
+            if(thread==null || !Json.GuidText(thread.StartsWith("session-",StringComparison.Ordinal)?thread.Substring(8):thread) ||
+                thread.Any(Char.IsWhiteSpace))
                 throw new InvalidDataException("缺少 DSH_SESSION_ID，请在 DSH 主对话的终端中运行。");
             return thread;
         }
@@ -68,15 +69,20 @@ namespace CodexTemp
         static string Node()
         {
             string path=Environment.GetEnvironmentVariable("DSH_NODE_EXECUTABLE");
-            if(String.IsNullOrEmpty(path))
+            // 桌面端通过 Electron 运行时导出的路径可能是应用本身，只调用它附带的 Node。
+            if(String.IsNullOrEmpty(path) || Places.Compare.Equals(Path.GetFileName(path),"DeepSeek Harness.exe"))
             {
-                var app=Platforms.Require("dsh");
+                var app=String.IsNullOrEmpty(path)?Platforms.Require("dsh"):Places.Clean(path);
                 path=Path.Combine(Path.GetDirectoryName(app),@"resources\runtime\primary-runtime\dependencies\node\bin\node.exe");
             }
             path=Places.Clean(path);
             if(!Places.Compare.Equals(Path.GetFileName(path),"node.exe") || !File.Exists(path))
                 throw new FileNotFoundException("需要提供 DSH 自带、支持 Zstandard 的 node.exe，可通过 DSH_NODE_EXECUTABLE 指定。");
             Places.CheckFolders(Path.GetDirectoryName(path));Places.RequirePlain(path);
+            var info=FileVersionInfo.GetVersionInfo(path);
+            if(!Places.Compare.Equals(info.OriginalFilename,"node.exe") || info.ProductName==null ||
+                !info.ProductName.StartsWith("Node.js",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("DSH 的运行环境不是可识别的 Node.js。");
             return path;
         }
         internal static string Resource(string name)
@@ -84,42 +90,101 @@ namespace CodexTemp
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using(var reader=new StreamReader(stream,Json.Utf8))return reader.ReadToEnd();
         }
-        // 仅传入由本程序打开的会话流，不把日志路径、提示词或任何外部文本拼成脚本。
-        internal static DshSummary Decode(string path,string node)
+        sealed class Incomplete : IOException
         {
-            var start=new ProcessStartInfo(node,"-e \""+Resource("DshRead.js").Replace("\"","\\\"")+"\"")
+            internal Incomplete():base("DSH 日志末尾尚未完整写入，暂不计入。"){}
+        }
+        // 日志内容和本机路径只通过标准输入传递，不拼入脚本或命令行。
+        static T RunReader<T>(string node,bool headers,Action<Stream> send)
+        {
+            string code=Resource("DshRead.js").Replace("\"","\\\"");
+            var start=new ProcessStartInfo(node,"-e \""+code+"\""+(headers?" headers":""))
             {
                 WorkingDirectory=Path.GetDirectoryName(node),UseShellExecute=false,CreateNoWindow=true,
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Json.Utf8
             };
             start.EnvironmentVariables.Clear();
             start.EnvironmentVariables["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
             using(var child=Process.Start(start))
             {
-                FileGuard.RequireSinglePlainFile(stream.SafeFileHandle,path);
                 var output=child.StandardOutput.ReadToEndAsync();
                 var errors=child.StandardError.ReadToEndAsync();
                 try
                 {
-                    using(var dest=child.StandardInput.BaseStream)
-                    {
-                        byte[] buffer=new byte[65536];
-                        long left=stream.Length;
-                        while(left>0)
-                        {
-                            int count=stream.Read(buffer,0,(int)Math.Min(left,buffer.Length));
-                            if(count==0)throw new EndOfStreamException("DSH 日志长度已变动。");
-                            dest.Write(buffer,0,count);left-=count;
-                        }
-                    }
+                    using(var dest=child.StandardInput.BaseStream)send(dest);
                     if(!child.WaitForExit(45000))throw new IOException("读取 DSH 日志超时。");
+                    if(child.ExitCode==3)throw new Incomplete();
                     if(child.ExitCode!=0 || errors.Result.Length>0 || output.Result.Length==0)
-                        throw new InvalidDataException("DSH 日志未完整写入、版本不支持或 Node.js 不支持 Zstandard。没有计入该轮。");
-                    return Json.New().Deserialize<DshSummary>(output.Result);
+                        throw new InvalidDataException("DSH 日志格式错误、版本不支持或 Node.js 不支持 Zstandard。没有计入该轮。");
+                    return Json.New().Deserialize<T>(output.Result);
                 }
                 finally{if(!child.HasExited)child.Kill();}
             }
+        }
+        static readonly Dictionary<string,Tuple<string,DshSummary>> summaries=new Dictionary<string,Tuple<string,DshSummary>>(Places.Compare);
+        internal static DshSummary Decode(string path,string node)
+        {
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+            {
+                FileGuard.RequireSinglePlainFile(stream.SafeFileHandle,path);
+                string stamp=FileGuard.LogVersion(stream.SafeFileHandle);
+                Tuple<string,DshSummary> prior;
+                lock(summaries)
+                {
+                    if(summaries.TryGetValue(path,out prior) && prior.Item1==stamp)return prior.Item2;
+                }
+                var result=RunReader<DshSummary>(node,false,dest=>
+                {
+                    byte[] buffer=new byte[65536];
+                    long left=stream.Length;
+                    while(left>0)
+                    {
+                        int count=stream.Read(buffer,0,(int)Math.Min(left,buffer.Length));
+                        if(count==0)throw new EndOfStreamException("DSH 日志长度已变动。");
+                        dest.Write(buffer,0,count);left-=count;
+                    }
+                });
+                if(result!=null && result.Turns!=null && !result.Turns.Any(t=>t.State=="open") &&
+                    stamp==FileGuard.LogVersion(stream.SafeFileHandle))
+                    lock(summaries)summaries[path]=Tuple.Create(stamp,result);
+                return result;
+            }
+        }
+        internal static List<string> Workspaces(Catalog data,CancellationToken stop)
+        {
+            var directories=new List<string>();
+            var batch=new List<string>();string node=null;
+            Action collect=delegate
+            {
+                stop.ThrowIfCancellationRequested();
+                if(batch.Count==0)return;
+                if(node==null)node=Node();
+                byte[] list=Json.Utf8.GetBytes(Json.Encode(batch));
+                var headers=RunReader<DshSummary[]>(node,true,input=>input.Write(list,0,list.Length));
+                if(headers==null || headers.Length!=batch.Count)throw new InvalidDataException("DSH 会话头数量不一致。");
+                for(int i=0;i<headers.Length;i++)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    var h=headers[i];
+                    if(h==null || h.Id!=Path.GetFileName(Path.GetDirectoryName(batch[i])))
+                    {data.Warnings.Add("无法识别 DSH 对话目录，已跳过。"+batch[i]);continue;}
+                    if(h.Child)continue;
+                    try
+                    {
+                        string path=h.Cwd;
+                        if(path.StartsWith(@"\\?\",StringComparison.Ordinal))path=path.Substring(4);
+                        directories.Add(Places.Clean(path.TrimEnd('\\')));
+                    }
+                    catch(Exception ex){if(!Catalog.ReadProblem(ex))throw;data.Warnings.Add("DSH 工作区无效。"+h.Id);}
+                }
+                batch.Clear();
+            };
+            foreach(string path in Logs(null))
+            {
+                stop.ThrowIfCancellationRequested();
+                batch.Add(path);if(batch.Count>=128)collect();
+            }
+            collect();return directories;
         }
         internal static Flow Parse(DshSummary raw,string id)
         {
@@ -159,7 +224,9 @@ namespace CodexTemp
                 long size=new FileInfo(path).Length;
                 if(length!=size)
                 {
-                    Flow flow=Parse(Decode(path,node),id);
+                    Flow flow;
+                    try{flow=Parse(Decode(path,node),id);}
+                    catch(Incomplete){length=size;continue;}
                     length=size;
                     var t=flow.Find(turn);
                     if(t==null || t.Rejected)return 0;

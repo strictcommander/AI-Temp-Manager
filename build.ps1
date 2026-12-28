@@ -30,14 +30,21 @@ function New-CodexIconFrame([int]$Pixels) {
     $blue = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(35,88,202))
     $sky = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(151,193,255))
     $g.FillPath($blue,$box)
-    $g.FillPolygon($sky,[Drawing.Point[]]@([Drawing.Point]::new(13,15),[Drawing.Point]::new(27,15),
-        [Drawing.Point]::new(32,20),[Drawing.Point]::new(51,20),[Drawing.Point]::new(51,43),[Drawing.Point]::new(13,43)))
-    $g.FillPolygon([Drawing.Brushes]::White,[Drawing.Point[]]@([Drawing.Point]::new(10,24),[Drawing.Point]::new(54,24),
-        [Drawing.Point]::new(50,49),[Drawing.Point]::new(14,49)))
+    $g.FillPolygon($sky,[Drawing.Point[]]@([Drawing.Point]::new(12,14),[Drawing.Point]::new(27,14),
+        [Drawing.Point]::new(32,19),[Drawing.Point]::new(52,19),[Drawing.Point]::new(52,44),[Drawing.Point]::new(12,44)))
+    $g.FillPolygon([Drawing.Brushes]::White,[Drawing.Point[]]@([Drawing.Point]::new(9,23),[Drawing.Point]::new(55,23),
+        [Drawing.Point]::new(51,51),[Drawing.Point]::new(13,51)))
+    # 小写希腊字母 α，使用同一组曲线生成图标的所有尺寸。
     $pen = [Drawing.Pen]::new($blue,4.2)
     $pen.StartCap = $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
-    $g.DrawLines($pen,[Drawing.Point[]]@([Drawing.Point]::new(24,36),[Drawing.Point]::new(30,41),[Drawing.Point]::new(41,31)))
+    $g.DrawBeziers($pen,[Drawing.PointF[]]@(
+        [Drawing.PointF]::new(43,29),
+        [Drawing.PointF]::new(41,34.5), [Drawing.PointF]::new(38.4,39), [Drawing.PointF]::new(34.6,42.7),
+        [Drawing.PointF]::new(30.1,47.1), [Drawing.PointF]::new(23,46), [Drawing.PointF]::new(22,39.8),
+        [Drawing.PointF]::new(20.9,33.5), [Drawing.PointF]::new(24.9,28.4), [Drawing.PointF]::new(30,28.4),
+        [Drawing.PointF]::new(36.3,28.4), [Drawing.PointF]::new(36.8,34.6), [Drawing.PointF]::new(38.1,40.3),
+        [Drawing.PointF]::new(39,43.6), [Drawing.PointF]::new(40.4,45.8), [Drawing.PointF]::new(43.2,44.6)))
     $ms = [IO.MemoryStream]::new()
     $bmp.Save($ms,[Drawing.Imaging.ImageFormat]::Png)
     $bytes = $ms.ToArray()

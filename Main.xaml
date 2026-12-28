@@ -94,13 +94,15 @@
           </StackPanel>
         </Button>
       </StackPanel>
-      <Border DockPanel.Dock="Left" Background="#2358CA" CornerRadius="11" Width="41" Height="41" Margin="0,0,12,0">
-        <Canvas Width="28" Height="27">
-          <Path Data="M2 8 V5 Q2 3 4 3 H10 L13 6 H23 Q25 6 25 8 L25 20 Q25 23 22 23 H5 Q2 23 2 20 Z" Fill="#8EB8FF"/>
-          <Path Data="M1 10 Q1 8 3 8 H24 Q27 8 27 10 L25 21 Q25 24 22 24 H6 Q3 24 3 21 Z" Fill="White"/>
-          <Path Data="M9 16 L12 19 L19 13" Stroke="#2358CA" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+      <Viewbox DockPanel.Dock="Left" Width="41" Height="41" Margin="0,0,12,0" AutomationProperties.Name="规范Alpha">
+        <Canvas Width="64" Height="64">
+          <Rectangle Width="64" Height="64" RadiusX="16" RadiusY="16" Fill="#2358CA"/>
+          <Path Data="M12 14 H27 L32 19 H52 V44 H12 Z" Fill="#97C1FF"/>
+          <Path Data="M9 23 H55 L51 51 H13 Z" Fill="White"/>
+          <Path Data="M43 29 C41 34.5 38.4 39 34.6 42.7 C30.1 47.1 23 46 22 39.8 C20.9 33.5 24.9 28.4 30 28.4 C36.3 28.4 36.8 34.6 38.1 40.3 C39 43.6 40.4 45.8 43.2 44.6"
+                Stroke="#2358CA" StrokeThickness="4.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
         </Canvas>
-      </Border>
+      </Viewbox>
       <TextBlock Text="规范Alpha · AI 临时文件管理器" FontSize="22" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
     <DockPanel Grid.Row="1" x:Name="ClientBar" Margin="0,0,0,10">
@@ -293,7 +295,7 @@
             </StackPanel>
           </Border>
         </Grid>
-        <Border Grid.Row="4" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="19,9,16,10">
+        <Border x:Name="SelectionDetails" Visibility="Collapsed" Grid.Row="4" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="19,9,16,10">
           <DockPanel>
             <Button DockPanel.Dock="Right" x:Name="Locate" Style="{StaticResource Plain}" Content="打开所在目录" Margin="8,0,0,0" Visibility="Collapsed"/>
             <Button DockPanel.Dock="Right" x:Name="Copy" Style="{StaticResource Plain}" Content="复制路径" Visibility="Collapsed"/>

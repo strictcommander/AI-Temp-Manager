@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace CodexTemp
 {
@@ -169,6 +170,30 @@ namespace CodexTemp
             }
             return 0;
         }
+        // 不缓存清单。仅复用同一进程中身份、长度和时间均未变化的完整会话解析结果。
+        sealed class CachedTurns
+        {
+            internal string Version;internal Timeline Turns;
+        }
+        static readonly Dictionary<string,CachedTurns> timelines=new Dictionary<string,CachedTurns>(Places.Compare);
+        static Timeline InspectLog(Session session,bool awaiting,CancellationToken cancel)
+        {
+            using(var s=Json.OpenShared(session.Source))
+            {
+                var handle=((FileStream)s.BaseStream).SafeFileHandle;
+                var version=FileGuard.LogVersion(handle);
+                CachedTurns cached;
+                lock(timelines)
+                {
+                    if(!awaiting && timelines.TryGetValue(session.Source,out cached) && cached.Version==version)
+                        return cached.Turns;
+                }
+                var turns=Timeline.Read(s,session.ThreadSource,cancel);
+                if(turns.Last!=null && (turns.Last.Success || turns.Last.Rejected) && version==FileGuard.LogVersion(handle))
+                    lock(timelines)timelines[session.Source]=new CachedTurns{Version=version,Turns=turns};
+                return turns;
+            }
+        }
         internal sealed class Observed
         {
             internal Session Session;
@@ -212,8 +237,12 @@ namespace CodexTemp
                     if(!Places.Compare.Equals(id,session.Id)) throw new InvalidDataException("对话编号不符。");
                     if(session.ThreadSource=="subagent")continue;
                     progress("正在核对用户轮次的完成状态");
-                    Timeline turns;
-                    using(var s=Json.OpenShared(log))turns=Timeline.Read(s,session.ThreadSource,cancel);
+                    if(!awaiting)
+                    {
+                        if(page==Page.Current)result.Add(new Observed{Session=session});
+                        continue;
+                    }
+                    var turns=InspectLog(session,true,cancel);
                     if(awaiting)
                     {
                         staging.Remove(id);
@@ -254,6 +283,18 @@ namespace CodexTemp
                     data.Warnings.Add("轮次核对失败 "+id+"   "+e.Message);
                 }
             }
+            // 先顺序归档有在途清单的对话。其余日志互相独立，可并行读取。
+            var parallel=new ParallelOptions{CancellationToken=cancel,MaxDegreeOfParallelism=4};
+            Parallel.ForEach(result.Where(o=>o.Timeline==null).ToArray(),parallel,o=>
+            {
+                try{o.Timeline=InspectLog(o.Session,false,cancel);}
+                catch(Exception e)
+                {
+                    if(!Catalog.ReadProblem(e))throw;
+                    lock(data.Warnings)data.Warnings.Add("轮次核对失败 "+o.Session.Id+"   "+e.Message);
+                }
+            });
+            result.RemoveAll(o=>o.Timeline==null);
             foreach(string id in staging)data.Warnings.Add("未找到暂存清单对应的对话，未归档。"+id);
             return result;
         }

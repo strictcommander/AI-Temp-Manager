@@ -254,6 +254,14 @@ namespace CodexTemp
         {
             using (FileGuard guard = new FileGuard(path,Mode.Probe,null,attributes)) return guard.Data;
         }
+        internal static string LogVersion(SafeFileHandle handle)
+        {
+            Info i;Basic basic;
+            if(!GetFileInformationByHandle(handle,out i) ||
+                !GetBasic(handle,0,out basic,Marshal.SizeOf(typeof(Basic))))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return String.Join(":",i.Volume,i.IndexHigh,i.IndexLow,basic.Birth,basic.Change,basic.Write,i.SizeHigh,i.SizeLow);
+        }
         internal static void RequireSinglePlainFile(SafeFileHandle handle,string path)
         {
             Info info;

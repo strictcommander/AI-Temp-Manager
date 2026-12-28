@@ -178,6 +178,7 @@ namespace CodexTemp
                     if(action=="bind")
                     {
                         if(target.Receipt==receipt)return false;
+                        if(target.Receipt!=null)throw new InvalidDataException("该轮已登记过其他清单。");
                         string file=Ticket(id,receipt);
                         var draft=Receipt(id,flow,target,file);
                         // 把回执固定到实际调用工具的这一轮，另一个会话不能再认领它。
@@ -261,6 +262,7 @@ namespace CodexTemp
                         {
                             stop.ThrowIfCancellationRequested();
                             if(t.Receipt!=null)linked.Add(t.Receipt);
+                            if(page==Page.Legacy)data.Folders(id).Add(t.Workspace);
                             InspectSlot(id,flow,t,data,page);
                         }
                         return true;
@@ -272,6 +274,13 @@ namespace CodexTemp
                 if(!linked.Contains(Path.GetFileNameWithoutExtension(path)))
                 {
                     data.Unfinished++;
+                    if(page==Page.Legacy && File.Exists(path))
+                    {
+                        var unbound=Json.Read<Record>(path);
+                        if(unbound==null || unbound.Harness!=id)throw new InvalidDataException("暂存清单与平台不符。");
+                        Record.ValidateFiles(unbound.Files);
+                        foreach(var f in unbound.Files)data.Known.Add(f.Path);
+                    }
                     data.Warnings.Add(Platforms.Get(id).Name+"  未收到工具回执，清单未归档。请检查接入配置。\n"+path);
                 }
         }

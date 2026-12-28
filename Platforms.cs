@@ -36,15 +36,20 @@ namespace CodexTemp
             new Client("cursor","Cursor","Cursor","Cursor.exe|cursor-agent.exe","Cursor|Anysphere\\Cursor"),
             new Client("workbuddy","WorkBuddy","WorkBuddy","WorkBuddy.exe|workbuddy-cli.exe","WorkBuddy|Tencent\\WorkBuddy"),
             new Client("dsh","DeepSeek Harness (DSH)","DSH","DeepSeek Harness.exe|dsh.exe","DeepSeek Harness|DSH",@"@deepseek-ai\dsh"),
-            new Client("opencode","OpenCode","OpenCode","OpenCode.exe|opencode-cli.exe","OpenCode|opencode-desktop","opencode-ai"),
+            new Client("opencode","OpenCode","OpenCode","OpenCode.exe|opencode-cli.exe|opencode-desktop.exe","OpenCode|opencode-desktop","opencode-ai"),
             new Client("trae","TRAE","Trae","Trae.exe|Trae CN.exe|TRAE SOLO.exe|TRAE SOLO CN.exe","Trae|Trae CN|TRAE SOLO|TRAE SOLO CN"),
-            new Client("antigravity","Antigravity","Antigravity","Antigravity.exe|Antigravity IDE.exe|agy.exe","Antigravity|Google\\Antigravity|Antigravity IDE")
+            new Client("antigravity","Antigravity","Antigravity","Antigravity.exe|Antigravity IDE.exe|antigravity-cli.exe|agy.exe","Antigravity|Google\\Antigravity|Antigravity IDE")
         };
         internal static Client Get(string id)
         {
             Client value=Supported.FirstOrDefault(x=>x.Id==id);
             if(value==null)throw new ArgumentException("未知平台，请使用 installed --json 中列出的平台 ID。");
             return value;
+        }
+        internal static string[] TemporaryFolders(string id)
+        {
+            string prefix=Get(id).TempName;
+            return new[]{prefix+"Temp",prefix+"临时文件"};
         }
         static string[] PathDirectories()
         {

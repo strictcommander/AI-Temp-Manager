@@ -21,6 +21,7 @@ namespace CodexTemp
         readonly ListBox rows;
         readonly TextBox search;
         readonly DispatcherTimer debounce;
+        readonly CurrentViews views=new CurrentViews();
         readonly List<string> extras=new List<string>();
         internal List<Installed> Installed {get;private set;}
         internal string SelectedClient {get;private set;}
@@ -263,28 +264,29 @@ namespace CodexTemp
             Model=null;Data=null;rows.ItemsSource=null;
             Show("AddFolder",active==Page.Legacy);Show("Actions",active!=Page.History);
             Show("LegacyNotice",active==Page.Legacy);
-            Show("Warnings",false);Show("Copy",false);Show("Locate",false);
+            Show("Warnings",false);Show("SelectionDetails",false);Show("Copy",false);Show("Locate",false);
             Set("TreeCaption",active==Page.History?"月份  /  操作时间  /  结果  /  文件":"项目  /  对话  /  轮次  /  文件");
             Set("ActionLabel",active==Page.Legacy?"核对所选":"删除所选");
             Btn("Remove").Style=(Style)Window.FindResource(active==Page.Legacy?"MainButton":"Danger");
             Working(true,active==Page.Legacy?"正在只读排查旧目录":"正在读取记录");
             Set("Selection",active==Page.History?"仅显示已确认过的操作":"尚未选择文件");
-            Set("Detail",active==Page.Legacy?"历史文件需要核实来源和用途":"正在核对本机记录");
-            Set("SubDetail",active==Page.Legacy?"不会改动候选文件。可随时停止排查。":"完成后可查看详情。");
             string empty=null,extra=null;
             var token=cancel.Token;
             ResetMetrics();
             try
             {
                 var loading=cancel;
+                if(detect)views.Clear();
                 var found=detect || Installed==null?await Task.Run(()=>Platforms.Detect(),token):Installed;
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
                 DisplayClients(found);
                 string[] clients=found.Where(x=>SelectedClient==Platforms.All || SelectedClient==x.Id).Select(x=>x.Id).ToArray();
                 var scopes=extras.ToArray();
-                Data=await Task.Run(()=>Catalog.Load(active,scopes,token,s=>
-                    Window.Dispatcher.BeginInvoke(new Action(()=>{if(!closed && cancel==loading && !token.IsCancellationRequested)Set("ProgressText",s);})),clients),token);
+                Action<string> report=s=>Window.Dispatcher.BeginInvoke(new Action(()=>
+                    {if(!closed && cancel==loading && !token.IsCancellationRequested)Set("ProgressText",s);}));
+                Data=await Task.Run(()=>active==Page.Current?views.Get(clients,token,report):
+                    Catalog.Load(active,scopes,token,report,clients),token);
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
                 Set("Updated","上次刷新  "+DateTime.Now.ToString("HH:mm:ss"));
@@ -400,29 +402,9 @@ namespace CodexTemp
             var r=rows.SelectedItem as Row;
             bool file=r!=null && r.PathName!=null;
             Show("Locate",file);Show("Copy",file);
-            if(Data==null)return;
-            if(r==null)
-            {
-                if(Mode==Page.Legacy)
-                {
-                    Set("Detail","历史文件需逐项核实。目录名称不能证明文件可以删除。");
-                    Set("SubDetail","已排除 "+Data.HiddenRegistered+" 个登记项、"+Data.SkippedDirectories+" 个保护目录和 "+Data.SkippedLinks+" 个链接。"+
-                        (extras.Count>0?"已指定 "+extras.Count+" 个附加目录。":"可指定本机其他磁盘上的临时子目录。"));
-                }
-                else if(Mode==Page.History)
-                {
-                    Set("Detail","本页仅供查询。移入回收站的文件不会立即释放空间。");
-                    Set("SubDetail","点选操作结果可查看当时的磁盘可用空间变化。");
-                }
-                else
-                {
-                    Set("Detail","选中一行可查看详情，勾选复选框才会加入清理清单。");
-                    Set("SubDetail","按正常完成的用户轮次编号。"+(Data.DuplicateCount>0?"已排除 "+Data.DuplicateCount+" 个重复项。":"")+
-                        (Data.MissingCount>0?"有 "+Data.MissingCount+" 轮未核实。":"")+
-                        (Data.Unfinished>0?"另有 "+Data.Unfinished+" 份未完成清单。":"")+"刷新或更改搜索条件会清空选择。");
-                }
-            }
-            else if(r.FileItem!=null)
+            Show("SelectionDetails",Data!=null && r!=null);
+            if(Data==null || r==null)return;
+            if(r.FileItem!=null)
             {
                 Set("Detail",r.PathName);Set("SubDetail",r.Detail+(r.FileItem.Stamp==null?"":
                     "    ·    修改于 "+DateTime.FromFileTimeUtc(r.FileItem.Stamp.Modified).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")));

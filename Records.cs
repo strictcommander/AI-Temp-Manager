@@ -251,12 +251,12 @@ namespace CodexTemp
     }
     internal static class Recorder
     {
-        static IEnumerable<string> SnapshotTree(string folder)
+        static IEnumerable<string> SnapshotTree(string folder,string harness)
         {
             folder=Places.Clean(folder.TrimEnd('\\'));
-            if (!folder.Substring(3).Split('\\').Any(n=>Places.Compare.Equals(n,"work") ||
-                Places.Compare.Equals(n,"CodexTemp") || Places.Compare.Equals(n,"Codex临时文件")))
-                throw new InvalidDataException("批量登记只接受 work、CodexTemp、Codex临时文件下本轮独立的临时目录。其他位置请逐个使用 --file。");
+            var names=Platforms.TemporaryFolders(harness).Concat(new[]{"work"}).ToArray();
+            if(!folder.Substring(3).Split('\\').Any(n=>names.Contains(n,Places.Compare)))
+                throw new InvalidDataException("批量登记只接受 "+String.Join("、",names)+" 下本轮的独立临时目录。其他位置请使用 --file。");
             Places.CheckFolders(folder);
             var todo=new Stack<string>(); todo.Push(folder);
             while(todo.Count!=0)
@@ -276,7 +276,8 @@ namespace CodexTemp
         }
         internal static string Run(string[] args)
         {
-            string purpose=null, project=null, title=null, turn=null, thread=null, harness=Platforms.Codex; bool empty=false;
+            string purpose=null, project=null, title=null, turn=null, thread=null, harness=Platforms.Codex;
+            bool empty=false, indicated=false;
             var files=new List<RecordedFile>();
             var seen=new HashSet<string>(Places.Compare);
             if (args.Length<2 || args[0]!="record") throw new ArgumentException("只支持 record --empty 或 record --purpose 用途 --file 绝对路径。");
@@ -288,7 +289,9 @@ namespace CodexTemp
                 string value=args[i].Trim();
                 switch (op)
                 {
-                    case "--harness": harness=Platforms.Get(value).Id;break;
+                    case "--harness":
+                        if(indicated || files.Count!=0)throw new InvalidDataException("请在列出文件前指定一次所属平台。");
+                        harness=Platforms.Get(value).Id;indicated=true;break;
                     case "--turn": turn=value;break;
                     case "--thread":thread=value;break;
                     case "--title":title=value;break;
@@ -297,7 +300,7 @@ namespace CodexTemp
                     case "--file":
                     case "--tree":
                         if (String.IsNullOrWhiteSpace(purpose)) throw new ArgumentException("先用 --purpose 写明用途。");
-                        IEnumerable<string> paths=op=="--file" ? new[]{Places.Clean(value)} : SnapshotTree(value);
+                        IEnumerable<string> paths=op=="--file" ? new[]{Places.Clean(value)} : SnapshotTree(value,harness);
                         foreach(string path in paths)
                         {
                             if(!seen.Add(path)) continue;

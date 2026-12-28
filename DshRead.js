@@ -3,7 +3,7 @@
 // 按 RFC 8878 解析边界，不在压缩内容里搜索魔数。解压工作交给 DSH 自带的 Node.js。
 const {zstdDecompressSync} = require('node:zlib')
 const {TextDecoder} = require('node:util')
-const decoder = new TextDecoder('utf-8', {fatal: true})
+let decoder
 const limit = 64 * 1024 * 1024
 function frameEnd(b, pos) {
   if (b.length - pos < 5) return 0
@@ -49,28 +49,49 @@ function event(line) {
     current = null
   }
 }
-function feed(buf) {
+function feed(buf, header) {
   const lines = (tail + decoder.decode(buf, {stream:true})).split('\n')
   tail = lines.pop()
   if (tail.length > limit) throw Error()
-  for (const line of lines) if (line.trim()) event(line)
+  for (const line of lines) if (line.trim()) {
+    event(line)
+    if (header) break
+  }
 }
-async function read() {
+async function read(input, header) {
+  summary = current = undefined
+  tail = ''
+  decoder = new TextDecoder('utf-8', {fatal:true})
   let remaining = Buffer.alloc(0)
-  for await (const chunk of process.stdin) {
+  for await (const chunk of input) {
     const b = remaining.length ? Buffer.concat([remaining, chunk]) : chunk
     let pos = 0
     while (pos < b.length) {
       const end = frameEnd(b, pos)
       if (!end) break
-      feed(zstdDecompressSync(b.subarray(pos,end), {maxOutputLength:limit}))
+      feed(zstdDecompressSync(b.subarray(pos,end), {maxOutputLength:limit}),header)
+      if (header && summary) return summary
       pos = end
     }
     remaining = b.subarray(pos)
     if (remaining.length > limit) throw Error()
   }
-  if (remaining.length || decoder.decode() || tail.trim() || !summary) throw Error()
-  process.stdout.write(JSON.stringify(summary))
+  if (remaining.length || tail.trim()) throw new RangeError()
+  if (decoder.decode() || !summary) throw Error()
+  return summary
+}
+async function run() {
+  if (process.argv[1] !== 'headers') return read(process.stdin, false)
+  // 历史排查仅提取会话第一行的目录信息。路径列表由管理器逐项核对后经标准输入传入。
+  let source = ''
+  process.stdin.setEncoding('utf8')
+  for await (const chunk of process.stdin) source += chunk
+  const result = []
+  for (const path of JSON.parse(source)) {
+    try { result.push(await read(require('node:fs').createReadStream(path), true)) }
+    catch { result.push(null) }
+  }
+  return result
 }
 // 只报状态，不把原始日志片段带到标准错误。
-read().catch(()=>{process.exitCode=2})
+run().then(result=>process.stdout.write(JSON.stringify(result))).catch(err=>{process.exitCode=err instanceof RangeError?3:2})

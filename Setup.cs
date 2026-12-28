@@ -148,9 +148,10 @@ namespace CodexTemp
         internal static string Rule(string exe,string id=Platforms.Codex)
         {
             string quoted=Places.Clean(exe).Replace("'","''");
+            string folders=String.Join("、",Platforms.TemporaryFolders(id));
             string option=id==Platforms.Codex?"":" --harness "+Platforms.Get(id).Id;
             string more=id==Platforms.Codex?"":id=="dsh"?
-                "- 在 DSH 主对话的本机终端运行。沿用 DSH_SESSION_ID，禁止猜测、替换或跨对话使用。用户取消、工具自发启动和子任务不单独登记。":
+                "- 在 DSH 主对话的本机终端运行。沿用 DSH_SESSION_ID，禁止猜测、替换或跨对话使用。用户取消、工具自发启动和子任务不单独登记。终端为 Bash 时可用 pwsh.exe -NoProfile -Command 调用上述 PowerShell 命令。":
                 "- 在主对话的本机终端直接执行并保留完整标准输出，供平台回传 AlphaReceipt。只允许平台报告完成，禁止自行调用 hook 或伪造完成事件。用 --title 和 --project 指明对话与项目名。";
             return String.Join("\r\n",new[]{
                 "### 规范Alpha（临时文件记录与整理）",
@@ -165,7 +166,7 @@ namespace CodexTemp
                 "```",
                 "",
                 "- 确认没有可清理文件时执行 `& $登记器 record"+option+" --empty | Out-String`。未核实或漏记不得当成零。",
-                "- 有文件时执行 `& $登记器 record"+option+" --purpose '用途' --file '文件绝对路径' | Out-String`。同一命令可重复 --purpose 和 --file。仅对本轮新建并逐项核实的独立临时子目录使用 --tree，限于 work、CodexTemp 或 Codex临时文件目录下。",
+                "- 有文件时执行 `& $登记器 record"+option+" --purpose '用途' --file '文件绝对路径' | Out-String`。同一命令可重复 --purpose 和 --file。仅对本轮新建并逐项核实的独立临时子目录使用 --tree，限于 work、"+folders+" 目录下。",
                 "- 标题或项目名不明确时，核对后用 --title 和 --project 指明。检查输出及 $LASTEXITCODE，失败要查明并告知，不能用空清单代替。",
                 more,
                 "- 完成前只暂存，由登记器核对正常完成事件后归档。每轮只保留一份清单。历史补登必须核实真实对话和已完成轮次，再用 --thread 和 --turn 指定对应 ID。",
