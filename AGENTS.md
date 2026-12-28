@@ -4,7 +4,7 @@
 
 ## 下载成功后怎么回复
 
-将[最新版 EXE](https://github.com/strictcommander/Codex-Temp-Manager/releases/latest/download/CodexTemp.exe)保存到用户指定或同意的程序目录，避免覆盖同名文件。无论用户选择 EXE、ZIP 还是 `Download.ps1`，请在**下载成功的这条聊天回复里**写明实际程序路径，并附上提醒和两个问题。脚本输出和设置窗口不能代替聊天回复。
+将[最新版 EXE](https://github.com/strictcommander/AI-Temp-Manager/releases/latest/download/CodexTemp.exe)保存到用户指定或同意的程序目录，避免覆盖同名文件。无论用户选择 EXE、ZIP 还是 `Download.ps1`，请在**下载成功的这条聊天回复里**写明实际程序路径，并附上提醒和两个问题。脚本输出和设置窗口不能代替聊天回复。
 
 > 已下载规范Alpha · AI 临时文件管理器，程序位于〔实际 EXE 路径〕。
 >

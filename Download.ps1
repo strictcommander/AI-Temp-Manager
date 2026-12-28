@@ -11,11 +11,11 @@ $file = Join-Path $folder.FullName 'CodexTemp.exe'
 if (Test-Path -LiteralPath $file) {throw "文件已存在，未覆盖。请另选程序目录。$file"}
 
 Add-Type -AssemblyName System.Net.Http
-$uri = 'https://github.com/strictcommander/Codex-Temp-Manager/releases/latest/download/CodexTemp.exe'
+$uri = 'https://github.com/strictcommander/AI-Temp-Manager/releases/latest/download/CodexTemp.exe'
 $client = [Net.Http.HttpClient]::new()
 try {
     $client.Timeout = [TimeSpan]::FromSeconds(90)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('AlphaTempManager-Download/2.1.0')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('AlphaTempManager-Download/2.2.0')
     $response = $client.GetAsync($uri).GetAwaiter().GetResult()
     try {
         [void]$response.EnsureSuccessStatusCode()

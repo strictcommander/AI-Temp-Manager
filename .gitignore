@@ -1,4 +1,4 @@
-# 仓库只收录源码和构建入口。
+# 只收录源码、构建入口、使用说明和 README 用到的演示截图。
 *
 !.gitignore
 !*.cs
@@ -11,3 +11,11 @@
 !*.csproj
 !DshRead.js
 !OpenCode.js
+!/docs/
+/docs/*
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/manager.png
+!/docs/screenshots/filtered.png
+!/docs/screenshots/review.png
+!/docs/screenshots/guide.png
