@@ -62,9 +62,31 @@ namespace CodexTemp
         static readonly HashSet<string> PrivateExtensions = new HashSet<string>(new[] {
             ".key",".pem",".pfx",".p12",".kdbx",".cer",".ovpn",".db",".db3",".sqlite",".sqlite3",
             ".mdf",".ldf",".vhd",".vhdx",".vdi",".vmdk",".bak",".sav",".ckpt",".safetensors",
-            ".pt",".pth",".onnx",".h5",".gguf",".sys",".lnk",".url",".rdp",".reg",".dat-wal",
+            ".pt",".pth",".onnx",".h5",".hdf5",".gguf",".sys",".lnk",".url",".rdp",".reg",".dat-wal",
             ".crdownload",".part",".partial",".torrent"
         }, Compare);
+        static readonly HashSet<string> IntermediateFolders = new HashSet<string>(
+            Platforms.Supported.SelectMany(p=>Platforms.TemporaryFolders(p.Id)).Concat(new[]{"work","partial"}),Compare);
+        internal static bool IsIntermediateFolder(string folder)
+        {
+            string[] parts=Clean(folder).Substring(3).Split('\\');
+            return parts.Any(IntermediateFolders.Contains) && !parts.Contains("generated",Compare);
+        }
+        // 只承认专用目录段。项目本身可以在版本库中，但临时目录内不能另有仓库。
+        internal static void RequireIntermediateFolder(string folder)
+        {
+            folder=Clean(folder);
+            string error=Policy(folder,true,true);
+            if(error!=null)throw new InvalidDataException(error);
+            CheckFolders(folder);
+            for(string dir=folder;;dir=Path.GetDirectoryName(dir))
+            {
+                string git=Path.Combine(dir,".git");
+                if(Directory.Exists(git) || File.Exists(git))
+                    throw new InvalidDataException("中间文件目录中包含源码仓库。");
+                if(IntermediateFolders.Contains(Path.GetFileName(dir)))break;
+            }
+        }
         internal static bool Under(string path, string root)
         {
             if (String.IsNullOrEmpty(root) || String.IsNullOrEmpty(path)) return false;
@@ -91,20 +113,24 @@ namespace CodexTemp
             if (!Compare.Equals(full, path)) throw new InvalidDataException("路径不是规范的完整路径。");
             return Char.ToUpperInvariant(full[0]) + full.Substring(1);
         }
-        internal static string Policy(string path, bool folder)
+        internal static string Policy(string path, bool folder, bool intermediate=false)
         {
             if (ProtectedRoots.Any(root => Under(path, root)) || Compare.Equals(path, User) || Compare.Equals(path, Home) ||
                 Compare.Equals(path, System.Reflection.Assembly.GetExecutingAssembly().Location))
                 return "受保护的位置";
-            return PathPolicy(path,folder);
+            return PathPolicy(path,folder,intermediate);
         }
-        internal static string PathPolicy(string path,bool folder)
+        internal static string PathPolicy(string path,bool folder,bool intermediate=false)
         {
             string[] pieces = path.Substring(3).Split('\\');
             if (pieces.Take(folder ? pieces.Length : pieces.Length - 1).Any(PrivateFolders.Contains))
                 return "受保护的目录";
+            if(intermediate && !IsIntermediateFolder(folder ? path : Path.GetDirectoryName(path)))
+                return "中间文件必须位于独立的 partial、work 或平台临时目录，不能来自 generated。";
             if (folder) return null;
             string name = pieces[pieces.Length-1];
+            string ext=Path.GetExtension(name);
+            bool allowedData=intermediate && (Compare.Equals(ext,".h5") || Compare.Equals(ext,".hdf5"));
             if (pieces.Length < 2 || name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) ||
                 Compare.Equals(name,"CLAUDE.md") || Compare.Equals(name,"GEMINI.md") ||
                 Compare.Equals(name,"prompt-inject.md") || Compare.Equals(name,"hooks.json") ||
@@ -112,7 +138,7 @@ namespace CodexTemp
                 Compare.Equals(name,".git") || Compare.Equals(name,".gitignore") || Compare.Equals(name,".gitattributes") ||
                 Compare.Equals(name,".npmrc") || Compare.Equals(name,".netrc") || Compare.Equals(name,"id_rsa") ||
                 Compare.Equals(name,"id_ed25519") || Compare.Equals(name,"credentials") ||
-                PrivateExtensions.Contains(Path.GetExtension(name)) || name.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
+                (!allowedData && PrivateExtensions.Contains(ext)) || name.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)) return "受保护的文件";
             return null;
         }
@@ -167,6 +193,21 @@ namespace CodexTemp
         }
     }
 
+    // 每次枚举或刷新独立建立，仅复用已通过检查的父目录。每个文件仍须独占打开并核对真实路径。
+    internal sealed class FolderChecks
+    {
+        readonly HashSet<string> normal=new HashSet<string>(Places.Compare);
+        readonly HashSet<string> intermediate=new HashSet<string>(Places.Compare);
+        internal void Check(string folder,bool special)
+        {
+            var verified=special?intermediate:normal;
+            lock(verified)if(verified.Contains(folder))return;
+            if(special)Places.RequireIntermediateFolder(folder);
+            else Places.CheckFolders(folder);
+            lock(verified)verified.Add(folder);
+        }
+    }
+
     internal sealed class FileGuard : IDisposable
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -196,14 +237,18 @@ namespace CodexTemp
         internal readonly Stamp Data;
         internal readonly string PathName;
         internal enum Mode { Probe, Permanent, Recycle }
-        internal FileGuard(string input, Mode mode, Stamp expected) : this(input, mode, expected, null) { }
-        FileGuard(string input, Mode mode, Stamp expected, FileAttributes? listed)
+        internal FileGuard(string input, Mode mode, Stamp expected) : this(input, mode, expected, false) { }
+        internal FileGuard(string input, Mode mode, Stamp expected,bool intermediate)
+            : this(input,mode,expected,intermediate,null) { }
+        FileGuard(string input, Mode mode, Stamp expected,bool intermediate, FileAttributes? listed,FolderChecks checks=null)
         {
             PathName = Places.Clean(input);
-            string protectedReason = Places.Policy(PathName,false);
+            string protectedReason = Places.Policy(PathName,false,intermediate);
             if (protectedReason != null) throw new InvalidDataException(protectedReason);
             // 枚举阶段父级已逐层检查。实际操作时重新从盘根检查，不复用枚举结果。
-            if (!listed.HasValue) Places.CheckFolders(Path.GetDirectoryName(PathName));
+            if(checks!=null && mode==Mode.Probe && expected==null)checks.Check(Path.GetDirectoryName(PathName),intermediate);
+            else if(intermediate)Places.RequireIntermediateFolder(Path.GetDirectoryName(PathName));
+            else if(!listed.HasValue)Places.CheckFolders(Path.GetDirectoryName(PathName));
             CheckAttributes(listed ?? File.GetAttributes(PathName));
             // 独占读取可识别正在使用的文件，回收阶段允许系统外壳重命名。
             uint access = 0x80000000u | (mode == Mode.Permanent ? 0x10000u : 0u);
@@ -234,23 +279,51 @@ namespace CodexTemp
             CheckAttributes((FileAttributes)b.Attr);
             if (s.Directory != 0 || s.Pending != 0 || s.Links != 1 || info.Links != 1)
                 throw new InvalidDataException("硬链接、目录或待删除文件受保护");
-            StringBuilder sb = new StringBuilder(Math.Max(512, PathName.Length+16));
-            uint n=GetFinalPathNameByHandle(Handle,sb,(uint)sb.Capacity,0);
-            if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
-            if (n >= sb.Capacity || !Places.Compare.Equals(sb.ToString(),@"\\?\" + PathName))
-                throw new InvalidDataException("真实位置与记录不一致");
-            if (info.IndexLow == 0 && info.IndexHigh == 0) throw new InvalidDataException("无法识别文件身份");
-            return new Stamp { Id = info.Volume.ToString("X8") + "-" + info.IndexHigh.ToString("X8") +
-                info.IndexLow.ToString("X8"), Created=b.Birth, Modified=b.Write, Changed=b.Change,
+            return new Stamp { Id = CheckedId(Handle,PathName,info), Created=b.Birth, Modified=b.Write, Changed=b.Change,
                 Bytes=s.Size, Allocated=s.Allocation };
+        }
+        static string CheckedId(SafeFileHandle handle,string path,Info info)
+        {
+            StringBuilder sb=new StringBuilder(Math.Max(512,path.Length+16));
+            uint n=GetFinalPathNameByHandle(handle,sb,(uint)sb.Capacity,0);
+            if(n==0)throw new Win32Exception(Marshal.GetLastWin32Error());
+            if(n>=sb.Capacity || !Places.Compare.Equals(sb.ToString(),@"\\?\"+path))
+                throw new InvalidDataException("真实位置与记录不一致");
+            if(info.IndexLow==0 && info.IndexHigh==0)throw new InvalidDataException("无法识别文件身份");
+            return info.Volume.ToString("X8")+"-"+info.IndexHigh.ToString("X8")+info.IndexLow.ToString("X8");
+        }
+        // 后台任务只绑定原目录。新增文件会改变目录的修改时间，不改变卷、文件号和创建时间。
+        internal static string FolderId(string folder)
+        {
+            folder=Places.Clean(folder);
+            Places.RequireIntermediateFolder(folder);
+            using(var h=CreateFile(@"\\?\"+folder,0x80,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero))
+            {
+                Info info;
+                if(h.IsInvalid || !GetFileInformationByHandle(h,out info))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                var attr=(FileAttributes)info.Attr;
+                if((attr & (FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory ||
+                    (info.BirthHigh==0 && info.BirthLow==0))
+                    throw new InvalidDataException("无法确认后台任务的原始目录。");
+                return CheckedId(h,folder,info)+"-"+info.BirthHigh.ToString("X8")+info.BirthLow.ToString("X8");
+            }
         }
         internal static Stamp Inspect(string path)
         {
-            using (FileGuard guard = new FileGuard(path,Mode.Probe,null)) return guard.Data;
+            return Inspect(path,false);
+        }
+        internal static Stamp Inspect(string path,bool intermediate)
+        {
+            using (FileGuard guard = new FileGuard(path,Mode.Probe,null,intermediate)) return guard.Data;
+        }
+        internal static Stamp Inspect(string path,bool intermediate,FolderChecks checks)
+        {
+            using(var guard=new FileGuard(path,Mode.Probe,null,intermediate,null,checks))return guard.Data;
         }
         internal static Stamp InspectListed(string path,FileAttributes attributes)
         {
-            using (FileGuard guard = new FileGuard(path,Mode.Probe,null,attributes)) return guard.Data;
+            using (FileGuard guard = new FileGuard(path,Mode.Probe,null,false,attributes)) return guard.Data;
         }
         internal static string LogVersion(SafeFileHandle handle)
         {

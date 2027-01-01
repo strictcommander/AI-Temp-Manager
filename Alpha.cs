@@ -42,21 +42,63 @@ namespace CodexTemp
         }
         internal static string Register(Session session,Record record)
         {
-            bool pending=record.Number==0;
-            string name=Name(session.Id,record.TurnId,pending);
-            Locked(session.Id,delegate
+            string pending=Name(session.Id,record.TurnId,true),final=Name(session.Id,record.TurnId,false);
+            bool follow=false;
+            string result=Locked(session.Id,delegate
             {
-                if(File.Exists(Name(session.Id,record.TurnId,false)) || File.Exists(Name(session.Id,record.TurnId,true)))
-                    throw new IOException("该轮已登记或暂存，未覆盖已有清单。");
-                record.Validate(name,pending); Json.WriteNew(name,record);
+                bool staged=File.Exists(pending),done=File.Exists(final);
+                if(staged && done)throw new InvalidDataException("同一轮有冲突的清单，已停止。");
+                bool waiting=!done && record.Number==0;
+                string name=waiting?pending:final;
+                if(staged || done)
+                {
+                    string path=staged?pending:final;
+                    Places.CheckFolders(Path.GetDirectoryName(path));
+                    Record prior=Json.Read<Record>(path);
+                    prior.Validate(path,staged);
+                    if(prior.Schema!=2 || !Places.Compare.Equals(prior.Workspace,session.Directory) ||
+                       DateTimeOffset.Parse(prior.Started)!=DateTimeOffset.Parse(record.Started) ||
+                       (done && record.Number!=0 && (prior.Number!=record.Number ||
+                        DateTimeOffset.Parse(prior.Completed)!=DateTimeOffset.Parse(record.Completed))))
+                        throw new InvalidDataException("清单和原轮次不一致，未合并。");
+                    int oldCount=prior.Files.Count;
+                    var known=prior.Files.ToDictionary(f=>f.Path,Places.Compare);
+                    foreach(var f in record.Files)
+                    {
+                        RecordedFile old;
+                        if(known.TryGetValue(f.Path,out old))
+                        {
+                            if(!old.Identity.Matches(f.Identity))
+                                throw new InvalidDataException("同一位置的文件已变动，不覆盖原记录："+f.Path);
+                            continue;
+                        }
+                        known.Add(f.Path,f);prior.Files.Add(f);
+                    }
+                    if(staged && !waiting)
+                    {
+                        prior.Number=record.Number;prior.Completed=record.Completed;
+                        prior.Validate(final);Publish(pending,final,prior);
+                    }
+                    else if(oldCount!=prior.Files.Count)
+                    {
+                        prior.Validate(name,waiting);Json.Replace(name,prior);
+                    }
+                    record=prior;
+                }
+                else
+                {
+                    record.Validate(name,waiting);
+                    Json.WriteNew(name,record);
+                    follow=waiting;
+                }
                 Record check=Json.Read<Record>(name);
-                check.Validate(name,pending);
+                check.Validate(name,waiting);
                 if(check.Files.Count!=record.Files.Count)throw new InvalidDataException("清单回读失败。");
-                return true;
+                return (waiting?"原请求已暂存，正常完成后归档":"第 "+record.Number+" 轮已归档")+
+                    "，合计 "+record.Files.Count+" 个文件。"+name;
             });
-            if(!pending) return "第 "+record.Number+" 轮已归档，共 "+record.Files.Count+" 个文件。"+name;
-            StartFollow(session.Id,record.TurnId);
-            return "本轮已暂存 "+record.Files.Count+" 个文件。正常完成后归档。"+name;
+            if(follow)StartFollow(session.Id,record.TurnId);
+            return result;
         }
 
         // 禁止继承 PowerShell 管道。否则登记进程退出后，调用者还会等待归档进程关闭输出，
@@ -119,7 +161,7 @@ namespace CodexTemp
         internal static void Publish(string pending,string final,Record r)
         {
             Places.MakeStore(Path.GetDirectoryName(final));
-            WriteDraft(pending,r);
+            Json.Replace(pending,r);
             var check=Json.Read<Record>(pending);check.Validate(final);
             if(check.Number!=r.Number || check.Files.Count!=r.Files.Count) throw new InvalidDataException("归档回读失败。");
             File.Move(pending,final);
@@ -265,7 +307,7 @@ namespace CodexTemp
                                     foreach(var f in record.Files)
                                     {
                                         if(!data.Known.Add(f.Path))continue;
-                                        var row=Entry.Check(f.Path,f.Purpose,f.Identity,true);
+                                        var row=Entry.Check(f,true);
                                         if(row.Status=="已不存在")continue;
                                         if(!ended){row.CanSelect=false;row.Status="尚未完成";}
                                         group.Add(row);
@@ -308,7 +350,7 @@ namespace CodexTemp
                 var covered=data.Groups.Where(g=>g.Harness==Platforms.Codex && Places.Compare.Equals(g.ThreadKey,s.Id)).ToArray();
                 foreach(Turn t in observation.Timeline.Complete)
                 {
-                    if(existing.Contains(s.Id+"|"+t.Id))continue;
+                    if(existing.Contains(s.Id+"|"+t.Id) || data.WaitingTurns.Contains(s.Id+"|"+t.Id))continue;
                     if(covered.Length==0 && DateTimeOffset.Parse(t.Completed)<since)continue;
                     string project;
                     try {project=covered.Length>0 ? covered[0].Project : names.Project(s.Directory);}

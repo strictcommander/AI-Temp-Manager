@@ -164,8 +164,12 @@ namespace CodexTemp
         {
             string quoted=Places.Clean(exe).Replace("'","''");
             string folders=String.Join("、",Platforms.TemporaryFolders(id));
+            if(id==Platforms.Codex)folders+="、partial";
             string option=id==Platforms.Codex?"":" --harness "+Platforms.Get(id).Id;
-            string more=id==Platforms.Codex?"":id=="dsh"?
+            string more=id==Platforms.Codex?
+                "- 转交或子任务在自己的对话里照常登记，工具按真实来源并入原用户轮次。各任务可分次提交，同一文件只记一次。来源不明就报错，不另造轮次。\r\n"+
+                "- 本轮新建的独立 partial 目录可用 --tree 登记临时断点。work 等独立临时目录内的 H5/HDF5 中间文件，在 --file 或 --tree 前加 --intermediate。不得登记正式数据、模型或仍需续跑的断点。\r\n"+
+                "- 启动跨轮后台写入时先创建本轮专用临时目录，立即执行 `& $登记器 record --purpose '用途' --watch '目录绝对路径' --pid $写入进程.Id | Out-String`。多个写入进程重复 --pid，不能只填提前退出的启动器。不得混入正式产物。检查退出码。已跟踪的文件不重复提交，其他文件照常登记。后台结束后自动核对，意外中断后用 F5 或 `& $登记器 reconcile | Out-String` 复查。":id=="dsh"?
                 "- 在 DSH 主对话的本机终端运行。沿用 DSH_SESSION_ID，禁止猜测、替换或跨对话使用。用户取消、工具自发启动和子任务不单独登记。终端为 Bash 时可用 pwsh.exe -NoProfile -Command 调用上述 PowerShell 命令。":
                 "- 在主对话的本机终端直接执行并保留完整标准输出，供平台回传 AlphaReceipt。只允许平台报告完成，禁止自行调用 hook 或伪造完成事件。用 --title 和 --project 指明对话与项目名。";
             return String.Join("\r\n",new[]{
@@ -174,7 +178,7 @@ namespace CodexTemp
                 "- 用户说“依照规范Alpha执行”时核实并登记本轮。说“按规范Alpha整理”时按指定范围排查漏记，只补登可核实的轮次，说明未核实项。两者均不授权删除。删除由用户在管理器中勾选并确认。",
                 "- 各对话独立从 1 连续编号。只有同一轮次 ID 的用户请求从开始到正常完成才计数。取消、中断、失败、未完成、进度消息和工具调用均不另计。",
                 "- 每轮最终回复前核实本轮新建且已可清理的临时文件。只登记能确认用途的绝对路径。保护原件、源码、交付物、存档、依赖和仍在使用的文件。",
-                "- 每轮调用一次登记器，纯问答也登记。使用管理器为此平台保存的目录，新接入时默认选用平台主目录下的“临时文件记录”。先在 PowerShell 设置登记器路径。",
+                "- 每轮结束前调用登记器，纯问答也登记。使用管理器为此平台保存的目录，新接入时默认选用平台主目录下的“临时文件记录”。先在 PowerShell 设置登记器路径。",
                 "",
                 "```powershell",
                 "$登记器 = '"+quoted+"'",

@@ -19,22 +19,38 @@ namespace CodexTemp
         {
             Places.RequirePlain(path);
             if (new FileInfo(path).Length > 67108864) throw new InvalidDataException("记录过大，无法载入。");
-            return New().Deserialize<T>(File.ReadAllText(path,Utf8));
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var input=new StreamReader(stream,Utf8,true))return New().Deserialize<T>(input.ReadToEnd());
         }
         internal static void WriteNew(string path, object data)
         {
             Places.MakeStore(Path.GetDirectoryName(path));
             CreateNew(path,data);
         }
+        // 调用方持有相应互斥锁。先完整写入同一目录，再原子替换，读者只会读到完整的旧版或新版。
+        internal static void Replace(string path,object data)
+        {
+            Places.CheckFolders(Path.GetDirectoryName(path));
+            Storage.WritingRoot(path);
+            Places.RequirePlain(path);
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+                FileGuard.RequireSinglePlainFile(f.SafeFileHandle,path);
+            File.Replace(Draft(path,data),path,null);
+        }
         internal static void CreateNew(string path, object data)
         {
             if (File.Exists(path)) throw new IOException("已有记录，禁止覆盖。");
-            string part = path + "." + Guid.NewGuid().ToString("N") + ".part";
+            File.Move(Draft(path,data),path);
+        }
+        static string Draft(string path,object data)
+        {
+            // 临时名称不拼接原始文件名，避免多层目录发布时超过 Windows 路径上限。
+            string part=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".part");
             byte[] body = Utf8.GetBytes(Encode(data));
             if (body.Length > 67108864) throw new InvalidDataException("记录过大，请分开管理文件。");
             using (var s=new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { s.Write(body,0,body.Length); s.Flush(true); }
-            File.Move(part,path);
+            return part;
         }
         internal static StreamReader OpenShared(string path)
         {
@@ -52,6 +68,10 @@ namespace CodexTemp
         public string Path {get;set;}
         public string Purpose {get;set;}
         public Stamp Identity {get;set;}
+        public bool Intermediate {get;set;}
+        public string SourceThread {get;set;}
+        public string SourceTurn {get;set;}
+        public string Job {get;set;}
     }
     public sealed class Record
     {
@@ -91,6 +111,10 @@ namespace CodexTemp
                     f.Identity.Created<=0 || f.Identity.Modified<=0 || f.Identity.Changed<=0)
                     throw new InvalidDataException("文件信息不完整。");
                 Places.Clean(f.Path);
+                if ((f.SourceThread!=null || f.SourceTurn!=null) &&
+                    (!Json.GuidText(f.SourceThread) || !Json.GuidText(f.SourceTurn)) ||
+                    f.Job!=null && !Json.GuidText(f.Job))
+                    throw new InvalidDataException("任务来源标识不完整。");
             }
         }
     }
@@ -117,9 +141,14 @@ namespace CodexTemp
     internal sealed class Session
     {
         internal string Id, Directory, Source, ThreadSource;
+        internal long ObservedLength;
         internal Timeline Turns()
         {
-            using (var reader=Json.OpenShared(Source)) return Timeline.Read(reader,ThreadSource,CancellationToken.None);
+            using (var reader=Json.OpenShared(Source))
+            {
+                ObservedLength=reader.BaseStream.Length;
+                return Timeline.Read(reader,ThreadSource,CancellationToken.None);
+            }
         }
         internal static Session Read(string path)
         {
@@ -251,11 +280,12 @@ namespace CodexTemp
     }
     internal static class Recorder
     {
-        static IEnumerable<string> SnapshotTree(string folder,string harness)
+        internal static IEnumerable<string> SnapshotTree(string folder,string harness,bool intermediate)
         {
             folder=Places.Clean(folder.TrimEnd('\\'));
             var names=Platforms.TemporaryFolders(harness).Concat(new[]{"work"}).ToArray();
-            if(!folder.Substring(3).Split('\\').Any(n=>names.Contains(n,Places.Compare)))
+            if(intermediate) Places.RequireIntermediateFolder(folder);
+            else if(!folder.Substring(3).Split('\\').Any(n=>names.Contains(n,Places.Compare)))
                 throw new InvalidDataException("批量登记只接受 "+String.Join("、",names)+" 下本轮的独立临时目录。其他位置请使用 --file。");
             Places.CheckFolders(folder);
             var todo=new Stack<string>(); todo.Push(folder);
@@ -277,7 +307,10 @@ namespace CodexTemp
         internal static string Run(string[] args)
         {
             string purpose=null, project=null, title=null, turn=null, thread=null, harness=Platforms.Codex;
-            bool empty=false, indicated=false;
+            bool empty=false, indicated=false, intermediate=false;
+            string watch=null, watchPurpose=null, ownerThread=null, ownerTurn=null;
+            var producers=new List<int>();
+            var checks=new FolderChecks();
             var files=new List<RecordedFile>();
             var seen=new HashSet<string>(Places.Compare);
             if (args.Length<2 || args[0]!="record") throw new ArgumentException("只支持 record --empty 或 record --purpose 用途 --file 绝对路径。");
@@ -285,6 +318,7 @@ namespace CodexTemp
             {
                 string op=args[i];
                 if(op=="--empty") {empty=true;continue;}
+                if(op=="--intermediate"){intermediate=true;continue;}
                 if (++i==args.Length || String.IsNullOrWhiteSpace(args[i])) throw new ArgumentException("缺少参数 "+op);
                 string value=args[i].Trim();
                 switch (op)
@@ -294,54 +328,110 @@ namespace CodexTemp
                         harness=Platforms.Get(value).Id;indicated=true;break;
                     case "--turn": turn=value;break;
                     case "--thread":thread=value;break;
+                    case "--owner-thread":ownerThread=value;break;
+                    case "--owner-turn":ownerTurn=value;break;
+                    case "--watch":
+                        if(watch!=null || purpose==null)throw new ArgumentException("请先用 --purpose 说明用途，每次跟踪一个新建的专用临时目录。");
+                        watch=Places.Clean(value.TrimEnd('\\'));watchPurpose=purpose;break;
+                    case "--pid":
+                        int pid;
+                        if(!Int32.TryParse(value,out pid) || pid<=0 || producers.Contains(pid))
+                            throw new ArgumentException("请指定不同的有效写入进程号。");
+                        producers.Add(pid);break;
                     case "--title":title=value;break;
                     case "--project":project=value;break;
                     case "--purpose":purpose=value;break;
                     case "--file":
                     case "--tree":
                         if (String.IsNullOrWhiteSpace(purpose)) throw new ArgumentException("先用 --purpose 写明用途。");
-                        IEnumerable<string> paths=op=="--file" ? new[]{Places.Clean(value)} : SnapshotTree(value,harness);
+                        string folder=op=="--tree"?Places.Clean(value.TrimEnd('\\')):Path.GetDirectoryName(Places.Clean(value));
+                        bool checkpoint=harness==Platforms.Codex && folder.Split('\\').Contains("partial",Places.Compare);
+                        bool special=intermediate || checkpoint;
+                        IEnumerable<string> paths=op=="--file" ? new[]{Places.Clean(value)} : SnapshotTree(value,harness,special);
                         foreach(string path in paths)
                         {
                             if(!seen.Add(path)) continue;
-                            files.Add(new RecordedFile {Path=path,Purpose=purpose,Identity=FileGuard.Inspect(path)});
+                            bool mark=special || (harness==Platforms.Codex && Path.GetDirectoryName(path).Split('\\').Contains("partial",Places.Compare));
+                            files.Add(new RecordedFile {Path=path,Purpose=purpose,Intermediate=mark,Identity=FileGuard.Inspect(path,mark,checks)});
                         }
                         break;
                     default: throw new ArgumentException("未知参数 "+op);
                 }
             }
-            if (empty == (files.Count!=0)) throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
+            if((watch==null)!=(producers.Count==0) || (watch!=null && (empty || files.Count!=0 || thread!=null || turn!=null)))
+                throw new InvalidDataException("跟踪时单独使用 --purpose 用途 --watch 目录 --pid 进程号，须在启动任务的当前轮执行。");
+            if(watch==null && empty==(files.Count!=0))throw new InvalidDataException("无临时文件时用 --empty，不能与文件同时使用。");
+            if((ownerThread==null)!=(ownerTurn==null) || (harness!=Platforms.Codex && (watch!=null || ownerThread!=null)))
+                throw new InvalidDataException("后台跟踪和原请求核对仅适用于 Codex，指定归属需同时提供对话和轮次。");
             Storage.Require(harness);
             if(harness!=Platforms.Codex)
             {
+                if(intermediate || files.Any(f=>f.Intermediate))
+                    throw new InvalidDataException("中间文件专用登记仅适用于 Codex。");
                 return Bridge.Register(harness,thread,turn,project,title,files);
             }
             if(thread!=null && turn==null)throw new InvalidDataException("补登其他对话必须同时指定已完成的轮次。");
             Session session=thread==null?Session.Current():Session.ById(thread);
             Timeline timeline=session.Turns();
-            Turn slot=turn==null ? timeline.Last : timeline.Find(turn);
-            if(slot==null || !slot.IsUser || slot.Rejected)
-                throw new InvalidDataException("不是可登记的用户轮次。取消、中断、失败、工具消息和子任务均不单独计数。");
-            if((thread!=null || turn!=null) && !slot.Success)
+            Turn slot=turn==null ? timeline.Current() : timeline.Find(turn);
+            if(slot==null || slot.Rejected || (!slot.IsUser && !slot.Delegated))
+                throw new InvalidDataException("不能确认来源轮次。取消、中断和失败的任务不计入。");
+            if((thread!=null || turn!=null) && !slot.Finished)
                 throw new InvalidDataException("只能补登已经正常完成的指定轮次。");
+            if(watch!=null && slot.Finished)throw new InvalidDataException("请在启动后台任务的这一轮完成前登记。");
+            Owner owner;
+            if(ownerThread!=null)
+            {
+                if(!slot.Delegated)throw new InvalidDataException("只有转交任务可以指定原请求。");
+                var parent=Session.ById(ownerThread);
+                owner=Ownership.Verify(session,slot,parent,parent.Turns().Find(ownerTurn));
+            }
+            else owner=Ownership.Resolve(session,slot);
+            if(empty && Jobs.TrackingSource(session.Id,slot.Id))
+                return "本轮已有后台或转交任务在跟踪。等待核实后合并，未写入空清单。";
+            // 一个子任务无文件不能代替原用户轮次确认全部为空。
+            if(empty && owner.Delegated)return "本次转交未产生临时文件，不单独计轮。原请求由主对话核实。";
+            var tracking=files.Count==0?new string[0]:Jobs.WatchingFolders().ToArray();
             foreach(var f in files)
             {
                 DateTime created=DateTime.FromFileTimeUtc(f.Identity.Created);
                 if(created<DateTimeOffset.Parse(slot.Started).UtcDateTime ||
-                    (slot.Success && created>DateTimeOffset.Parse(slot.Completed).UtcDateTime))
+                    (slot.Finished && created>DateTimeOffset.Parse(slot.Completed).UtcDateTime))
                     throw new InvalidDataException("文件创建时间不属于本轮，不能登记："+f.Path);
+                if(owner.Delegated){f.SourceThread=session.Id;f.SourceTurn=slot.Id;}
+                if(tracking.Any(x=>Places.Under(f.Path,x)))throw new InvalidDataException("文件在后台跟踪范围内，将在写入结束后自动登记："+f.Path);
             }
             var warnings=new List<string>();var names=new Names(warnings);
             EarlierThread earlier;
-            if(project==null && names.Earlier.TryGetValue(session.Id,out earlier) && !String.IsNullOrWhiteSpace(earlier.project))
+            var root=owner.Session;var request=owner.Turn;
+            if(owner.Delegated && ownerThread==null){project=null;title=null;}
+            if(project==null && names.Earlier.TryGetValue(root.Id,out earlier) && !String.IsNullOrWhiteSpace(earlier.project))
                 project=earlier.project;
-            var record=new Record {Schema=2,ThreadId=session.Id,Title=title??names.Title(session.Id,null),
-                Project=project??names.Project(session.Directory),Workspace=session.Directory,
-                TurnId=slot.Id,Number=slot.Number,Started=slot.Started,Completed=slot.Completed,
+            var record=new Record {Schema=2,ThreadId=root.Id,Title=title??names.Title(root.Id,null),
+                Project=project??names.Project(root.Directory),Workspace=root.Directory,
+                TurnId=request.Id,Number=request.Number,Started=request.Started,Completed=request.Completed,
                 Recorded=DateTimeOffset.Now.ToString("o"),Files=files};
-            if(String.IsNullOrWhiteSpace(record.Title)) throw new InvalidDataException("索引里还没有当前对话名称，请用 --title 指定实际标题。");
+            if(owner.Delegated)
+            {
+                Alpha.Locked(root.Id,delegate
+                {
+                    string final=Alpha.Name(root.Id,request.Id,false);
+                    string name=File.Exists(final)?final:Alpha.Name(root.Id,request.Id,true);
+                    if(File.Exists(name))
+                    {
+                        Record old=Json.Read<Record>(name);old.Validate(name,name!=final);
+                        record.Title=old.Title;record.Project=old.Project;
+                    }
+                    return true;
+                });
+            }
+            if(String.IsNullOrWhiteSpace(record.Title)) throw new InvalidDataException(owner.Delegated?
+                "未取得原请求标题。请核对 --owner-thread、--owner-turn 并用 --title 指定原对话的实际标题。":
+                "索引里还没有当前对话名称，请用 --title 指定实际标题。");
             Storage.RequireCurrent(harness);
-            return Alpha.Register(session,record);
+            if(watch!=null || (owner.Delegated && !owner.Ready))
+                return Jobs.Start(session,slot,record,watch,watchPurpose,producers);
+            return Alpha.Register(root,record);
         }
     }
 }

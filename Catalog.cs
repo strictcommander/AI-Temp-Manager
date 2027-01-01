@@ -14,7 +14,7 @@ namespace CodexTemp
     {
         internal string Harness=Platforms.Codex;
         internal string PathName, Purpose, Status, Note;
-        internal bool CanSelect, Selected, Legacy;
+        internal bool CanSelect, Selected, Legacy, Intermediate;
         internal Stamp Stamp;
         internal long Bytes, Allocated;
         internal string Drive { get { return Path.GetPathRoot(PathName).Substring(0,2).ToUpperInvariant(); } }
@@ -34,12 +34,16 @@ namespace CodexTemp
             if (e is PathTooLongException) return "路径过长";
             return "无法核实";
         }
-        internal static Entry Check(string path,string purpose,Stamp saved,bool legacy,FileAttributes? enumerated=null)
+        internal static Entry Check(RecordedFile file,bool legacy,FolderChecks checks=null)
         {
-            var row=new Entry {PathName=path,Purpose=purpose,Legacy=legacy,Note=purpose};
+            return Check(file.Path,file.Purpose,file.Identity,legacy,null,file.Intermediate,checks);
+        }
+        internal static Entry Check(string path,string purpose,Stamp saved,bool legacy,FileAttributes? enumerated=null,bool intermediate=false,FolderChecks checks=null)
+        {
+            var row=new Entry {PathName=path,Purpose=purpose,Legacy=legacy,Note=purpose,Intermediate=intermediate};
             try
             {
-                var stamp=enumerated.HasValue ? FileGuard.InspectListed(path,enumerated.Value) : FileGuard.Inspect(path);
+                var stamp=enumerated.HasValue ? FileGuard.InspectListed(path,enumerated.Value) : FileGuard.Inspect(path,intermediate,checks);
                 row.Stamp=stamp; row.Bytes=stamp.Bytes; row.Allocated=stamp.Allocated;
                 if (saved!=null && !saved.Matches(stamp))
                 {
@@ -49,7 +53,7 @@ namespace CodexTemp
                 else
                 {
                     row.CanSelect=true;
-                    row.Status=legacy ? "待核实" : "可清理";
+                    row.Status=legacy ? "待核实" : intermediate ? "中间文件" : "可清理";
                 }
             }
             catch(Exception e)
@@ -85,6 +89,20 @@ namespace CodexTemp
     {
         internal readonly List<Group> Groups=new List<Group>();
         internal readonly List<string> Warnings=new List<string>();
+        internal readonly List<string> Watching=new List<string>();
+        internal readonly HashSet<string> WaitingTurns=new HashSet<string>(Places.Compare);
+        internal bool IsWatching(string path)
+        {
+            return Watching.Count!=0 && Watching.Any(folder=>Places.Under(path,folder));
+        }
+        // 暂存记录、历史排查和其他平台也可能指向正在写入的目录。
+        internal void HideWatching()
+        {
+            if(Watching.Count==0)return;
+            foreach(var group in Groups)
+                group.Files.RemoveAll(f=>IsWatching(f.PathName));
+            Groups.RemoveAll(g=>!g.Unknown && g.Files.Count==0);
+        }
         internal readonly HashSet<string> Known=new HashSet<string>(Places.Compare);
         internal readonly Dictionary<string,HashSet<string>> Workspaces=new Dictionary<string,HashSet<string>>();
         internal HashSet<string> Folders(string id)
@@ -122,6 +140,11 @@ namespace CodexTemp
             Storage.RequireCurrent(clients);
             if(clients.Length==0)return data;
             if(mode==Page.History){Audit.Read(data,stop);return data;}
+            if(Places.Store!=null)
+            {
+                if(data.Includes(Platforms.Codex))Jobs.Refresh(data,stop);
+                else data.Watching.AddRange(Jobs.WatchingFolders());
+            }
             var records=new List<Record>();
             Names names=null;
             List<Alpha.Observed> checkedTurns=null;
@@ -171,6 +194,7 @@ namespace CodexTemp
                     scanner.VisitExtra(clients[0],extras);
                 }
             }
+            data.HideWatching();
             return data;
         }
         internal void ShowPending()
@@ -257,6 +281,7 @@ namespace CodexTemp
                         continue;
                     }
                     if(mode!=Page.Current)continue;
+                    if(IsWatching(f.Path))continue;
                     LogLine done;
                     if(completed.TryGetValue(f.Path,out done) && Audit.Handled(f,recorded,done))continue;
                     verify.Add(Tuple.Create(group,f));
@@ -265,11 +290,12 @@ namespace CodexTemp
             }
             // 先完成查重再并行核实，最后按原顺序填入界面。
             var checkedFiles=new Entry[verify.Count];
+            var checks=new FolderChecks();
             var options=new ParallelOptions{CancellationToken=stop,MaxDegreeOfParallelism=4};
             Parallel.For(0,verify.Count,options,i=>
             {
                 var f=verify[i].Item2;
-                checkedFiles[i]=Entry.Check(f.Path,f.Purpose,f.Identity,false);
+                checkedFiles[i]=Entry.Check(f,false,checks);
             });
             for(int i=0;i<checkedFiles.Length;i++)verify[i].Item1.Add(checkedFiles[i]);
         }
@@ -307,11 +333,14 @@ namespace CodexTemp
                         {combined.DuplicateCount++;continue;}
                         // 重新创建文件行，切换平台时不把上一次勾选状态带进来。
                         g.Add(new Entry{PathName=f.PathName,Purpose=f.Purpose,Status=f.Status,Note=f.Note,
-                            Stamp=f.Stamp,Bytes=f.Bytes,Allocated=f.Allocated,CanSelect=f.CanSelect});
+                            Stamp=f.Stamp,Bytes=f.Bytes,Allocated=f.Allocated,CanSelect=f.CanSelect,Intermediate=f.Intermediate});
                     }
                     if(g.Files.Count!=0)combined.Groups.Add(g);
                 }
             }
+            // 切换平台时复用文件行，但不能复用上次的后台任务清单。
+            if(Places.Store!=null)combined.Watching.AddRange(Jobs.WatchingFolders());
+            combined.HideWatching();
             return combined;
         }
     }
@@ -489,7 +518,7 @@ namespace CodexTemp
                     stop.ThrowIfCancellationRequested();
                     string dir=q.Pop();
                     if(!walked.Add(dir)) continue;
-                    if(Places.Policy(dir,true)!=null || HasRepository(dir))
+                    if(output.IsWatching(dir) || Places.Policy(dir,true)!=null || HasRepository(dir))
                     {output.SkippedDirectories++; continue;}
                     try
                     {

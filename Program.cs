@@ -11,7 +11,7 @@ using System.Windows.Markup;
 [assembly:AssemblyTitle("规范Alpha · AI 临时文件管理器")]
 [assembly:AssemblyProduct("规范Alpha · AI 临时文件管理器")]
 [assembly:AssemblyDescription("按项目、对话与完整轮次管理已登记的临时文件")]
-[assembly:AssemblyVersion("2.2.0.0")]
+[assembly:AssemblyVersion("2.3.0.0")]
 [assembly:ComVisible(false)]
 namespace CodexTemp
 {
@@ -38,6 +38,11 @@ namespace CodexTemp
                 bool readRule=args[0]=="rule", hook=args[0]=="hook";
                 try
                 {
+                    if(args.Length==2 && args[0]=="settle-job")
+                    {
+                        if(!Storage.Open(true))return 2;
+                        return Jobs.Follow(args[1]);
+                    }
                     if(args.Length==3 && (args[0]=="settle" || args[0]=="settle-dsh"))
                     {
                         if(!Storage.Open(true,args[0]=="settle-dsh"?"dsh":Platforms.Codex))return 2;
@@ -52,6 +57,15 @@ namespace CodexTemp
                             DefaultFolder=Platforms.DefaultFolder(x.Id,x.PathName)}));return 0;
                     }
                     if(!Storage.Open())throw new InvalidOperationException("请先打开管理器，为对应平台确认并保存记录目录。");
+                    if(args.Length==1 && args[0]=="reconcile")
+                    {
+                        Storage.Require(Platforms.Codex);
+                        var catalog=new Catalog();
+                        Jobs.Refresh(catalog,CancellationToken.None);
+                        foreach(string warning in catalog.Warnings) Console.WriteLine(warning);
+                        Console.WriteLine("待核实的任务："+catalog.Unfinished);
+                        return catalog.Unfinished==0 ? 0 : 2;
+                    }
                     if(hook && args.Length==3 && args[1]=="--harness")
                     {
                         Storage.Require(args[2]);

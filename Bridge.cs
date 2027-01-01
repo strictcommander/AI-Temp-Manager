@@ -304,7 +304,7 @@ namespace CodexTemp
             foreach(var item in draft.Files)
             {
                 if(!data.Known.Add(item.Path) || page!=Page.Legacy || !t.Rejected)continue;
-                var entry=Entry.Check(item.Path,item.Purpose,item.Identity,true);
+                var entry=Entry.Check(item,true);
                 if(entry.Status!="已不存在")g.Add(entry);
             }
             if(g.Files.Count>0)data.Groups.Add(g);

@@ -16,11 +16,12 @@ namespace CodexTemp
     {
         internal readonly string FilePath, Purpose, Origin, Harness;
         internal readonly Stamp Stamp;
-        internal readonly bool NeedsReview;
+        internal readonly bool NeedsReview, Intermediate;
         internal Choice(Entry f)
         {
             if (!f.CanSelect || !f.Selected || f.Stamp==null) throw new InvalidOperationException("清单含未勾选或受保护的文件。");
             FilePath=Places.Clean(f.PathName); Purpose=f.Purpose; Origin=f.Context; Harness=f.Harness; Stamp=f.Stamp; NeedsReview=f.Legacy;
+            Intermediate=f.Intermediate;
         }
     }
     internal sealed class Request
@@ -55,7 +56,7 @@ namespace CodexTemp
             if(mode==Disposition.Permanent)
             {
                 // 独占打开同一文件，在原句柄上执行删除，消除按路径重新打开的时间差。
-                using(var guard=new FileGuard(entry.FilePath,FileGuard.Mode.Permanent,entry.Stamp))
+                using(var guard=new FileGuard(entry.FilePath,FileGuard.Mode.Permanent,entry.Stamp,entry.Intermediate))
                 {
                     byte flag=1;
                     if(!SetFileInformationByHandle(guard.Handle,4,ref flag,1))
@@ -65,7 +66,7 @@ namespace CodexTemp
             else if (mode==Disposition.Recycle)
             {
                 using(var shell=new RecycleSource(entry.FilePath))
-                using(var guard=new FileGuard(entry.FilePath,FileGuard.Mode.Recycle,entry.Stamp))
+                using(var guard=new FileGuard(entry.FilePath,FileGuard.Mode.Recycle,entry.Stamp,entry.Intermediate))
                 {
                     shell.Recycle(guard);
                 }
@@ -163,10 +164,13 @@ namespace CodexTemp
             foreach(Choice item in request.Items)
             {
                 if(stop.IsCancellationRequested){summary.Stopped=true;break;}
+                // 界面核对后可能又启动了后台任务。状态清单读不到时停止整批操作。
+                bool active=Jobs.IsWatching(item.FilePath);
                 string error=null;
                 try
                 {
-                    using(var guard=new FileGuard(item.FilePath,FileGuard.Mode.Probe,item.Stamp)) { }
+                    if(active)throw new InvalidDataException("该目录正在跟踪后台任务，暂不能清理。");
+                    using(var guard=new FileGuard(item.FilePath,FileGuard.Mode.Probe,item.Stamp,item.Intermediate)) { }
                     action.Execute(item,request.How);
                 }
                 catch(Exception ex)

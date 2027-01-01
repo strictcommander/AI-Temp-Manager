@@ -39,7 +39,7 @@ namespace CodexTemp
                 files.Length,allocation,byDrive,legacy ? "旧文件没有可靠的可删除记录。先确认来源和用途，保留原件、源码和仍需使用的文件。" :
                 "清理后将失去相应的中间文件，后续复用时可能需要重新生成。已变化或正在使用的文件会被跳过。");
             Find<ListBox>("Preview").ItemsSource=files.Select(f=>new PreviewItem {Name=f.FilePath,
-                Details=SizeText.Format(f.Stamp.Allocated)+"  ·  "+f.Purpose+"   "+f.Origin}).ToArray();
+                Details=SizeText.Format(f.Stamp.Allocated)+"  ·  "+(f.Intermediate?"中间文件 · ":"")+f.Purpose+"   "+f.Origin}).ToArray();
             reviewed.Visibility=legacy?Visibility.Visible:Visibility.Collapsed;
             reviewed.Checked+=delegate {Check();};reviewed.Unchecked+=delegate {Check();};
             recycle.Checked+=delegate {ModeChanged();};permanent.Checked+=delegate {ModeChanged();};
